@@ -2,9 +2,9 @@
 
 import { VoiceProvider, useVoice } from "@humeai/voice-react"
 import { useState, useEffect, useRef } from "react"
-import { Mic, MicOff, Phone, PhoneOff, Volume2, VolumeX } from "lucide-react"
+import { Phone, PhoneOff } from "lucide-react"
 import Button from "@/components/ui/Button"
-import Card from "@/components/ui/Card"
+import Image from "next/image"
 
 interface VoiceChatProps {
   apiKey: string
@@ -52,7 +52,7 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
           setTranscript((prev) => [
             ...prev,
             `${
-              lastMessage.type === "user_message" ? "You" : "AI"
+              lastMessage.type === "user_message" ? "Robert" : "Freja"
             }: ${messageText}`,
           ])
         }
@@ -115,13 +115,13 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
   const getStatusColor = () => {
     switch (connectionStatus) {
       case "connected":
-        return "text-green-600"
+        return "text-green-400"
       case "connecting":
-        return "text-yellow-600"
+        return "text-yellow-400"
       case "error":
-        return "text-red-600"
+        return "text-red-400"
       default:
-        return "text-gray-600"
+        return "text-gray-400"
     }
   }
 
@@ -139,46 +139,188 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
   }
 
   return (
-    <div className="max-w-4xl mx-auto p-6 space-y-6">
-      <Card
-        title="🎙️ Empathic Voice Interface"
-        description="High-quality voice chat powered by Hume AI"
-      >
-        {/* Connection Status */}
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center space-x-2">
-            <div
-              className={`w-3 h-3 rounded-full ${
-                connectionStatus === "connected"
-                  ? "bg-green-500 animate-pulse"
-                  : connectionStatus === "connecting"
-                  ? "bg-yellow-500 animate-pulse"
-                  : connectionStatus === "error"
-                  ? "bg-red-500"
-                  : "bg-gray-400"
-              }`}
-            />
-            <span className={`font-medium ${getStatusColor()}`}>
-              {getStatusText()}
-            </span>
-          </div>
+    <div
+      className="flex flex-col h-screen w-full"
+      style={{
+        backgroundImage: "url('/background.png')",
+        backgroundSize: "cover",
+        backgroundPosition: "center top",
+        backgroundRepeat: "no-repeat",
+      }}
+    >
+      {/* Background overlay */}
+      <div className="absolute inset-0 bg-gradient-to-br from-black/40 via-black/20 to-black/40"></div>
+      <div className="absolute inset-0 bg-black/10 backdrop-blur-[1px]"></div>
 
-          {isConnected && (
-            <div className="text-sm text-gray-600">
-              Status: {typeof status === "string" ? status : status.value}
+      {/* Header Section */}
+      <div className="relative z-10 bg-gradient-to-r from-blue-600/90 to-purple-600/90 backdrop-blur-sm py-2 px-4 shadow-lg border-b border-white/20">
+        <div className="container mx-auto px-4">
+          <div className="flex items-center justify-between">
+            {/* Logo */}
+            <div className="flex items-center">
+              <Image
+                src="/logo.png"
+                alt="Logo"
+                width={50}
+                height={25}
+                className="h-6 w-auto"
+                priority
+              />
             </div>
-          )}
-        </div>
 
-        {/* Control Buttons */}
-        <div className="flex flex-wrap gap-4 justify-center mb-6">
+            {/* Connection Status */}
+            <div className="flex items-center space-x-2 bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1 border border-white/30">
+              <div
+                className={`w-2 h-2 rounded-full ${
+                  connectionStatus === "connected"
+                    ? "bg-green-500 animate-pulse shadow-lg shadow-green-500/50"
+                    : connectionStatus === "connecting"
+                    ? "bg-yellow-500 animate-ping shadow-lg shadow-yellow-500/50"
+                    : connectionStatus === "error"
+                    ? "bg-red-500 animate-bounce shadow-lg shadow-red-500/50"
+                    : "bg-gray-400"
+                }`}
+              />
+              <span className={`font-medium text-sm ${getStatusColor()}`}>
+                {getStatusText()}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Participants Bar */}
+      <div className="relative z-10 bg-white/10 backdrop-blur-sm py-2 px-4 border-b border-white/20">
+        <div className="container mx-auto px-4">
+          <div className="flex items-center justify-between">
+            {/* User Info */}
+            <div className="flex items-center space-x-2">
+              <div className="relative">
+                <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-full border-2 border-white shadow-lg flex items-center justify-center text-sm">
+                  👨‍💼
+                </div>
+                <div className="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-green-500 rounded-full border border-white animate-pulse"></div>
+              </div>
+              <div>
+                <h3 className="font-bold text-white text-xs">Robert</h3>
+                <p className="text-xs text-white/70">You</p>
+              </div>
+            </div>
+
+            {/* AI Info */}
+            <div className="flex items-center space-x-2">
+              <div>
+                <h3 className="font-bold text-white text-xs text-right">
+                  Freja
+                </h3>
+                <p className="text-xs text-white/70 text-right">AI Assistant</p>
+              </div>
+              <div className="relative">
+                <Image
+                  src="/chatuser.png"
+                  alt="Freja"
+                  width={32}
+                  height={32}
+                  className="w-8 h-8 rounded-full border-2 border-white shadow-lg"
+                />
+                <div
+                  className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-white ${
+                    isConnected ? "bg-purple-500 animate-pulse" : "bg-gray-400"
+                  }`}
+                ></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Conversation Area */}
+      <div className="relative z-10 flex-1 flex flex-col overflow-hidden min-h-0">
+        <div
+          ref={transcriptRef}
+          className="flex-1 overflow-y-auto px-4 py-6 space-y-3 custom-scrollbar"
+        >
+          <div className="container mx-auto px-4 max-w-3xl h-full">
+            {transcript.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-full text-center">
+                <div />
+                {/* <div className="bg-white/20 backdrop-blur-md rounded-xl p-6 border border-white/30">
+                  <p className="text-lg font-medium text-white mb-1">
+                    {isConnected
+                      ? "Start speaking with Freja..."
+                      : "Ready to connect"}
+                  </p>
+                  <p className="text-white/70 text-sm">
+                    Your conversation will appear here
+                  </p>
+                </div> */}
+              </div>
+            ) : (
+              transcript.map((message, index) => {
+                const isUser = message.startsWith("Robert:")
+                const speaker = isUser ? "Robert" : "Freja"
+                const content = message
+                  .substring(message.indexOf(":") + 1)
+                  .trim()
+
+                return (
+                  <div
+                    key={index}
+                    className={`flex mb-4 animate-fade-in ${
+                      isUser ? "justify-end" : "justify-start"
+                    }`}
+                  >
+                    <div
+                      className={`flex items-start space-x-2 max-w-sm lg:max-w-md ${
+                        isUser ? "flex-row-reverse space-x-reverse" : ""
+                      }`}
+                    >
+                      <div className="flex-shrink-0">
+                        {isUser ? (
+                          <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-full border-2 border-white shadow-lg flex items-center justify-center text-sm">
+                            👨‍💼
+                          </div>
+                        ) : (
+                          <Image
+                            src="/chatuser.png"
+                            alt={speaker}
+                            width={32}
+                            height={32}
+                            className="w-8 h-8 rounded-full border-2 border-white shadow-lg"
+                          />
+                        )}
+                      </div>
+                      <div
+                        className={`rounded-xl px-4 py-3 shadow-lg backdrop-blur-sm border border-white/20 ${
+                          isUser
+                            ? "bg-gradient-to-r from-blue-500/90 to-blue-600/90 text-white"
+                            : "bg-gradient-to-r from-purple-500/90 to-pink-500/90 text-white"
+                        }`}
+                      >
+                        <p className="text-xs font-semibold mb-1 opacity-90">
+                          {speaker}
+                        </p>
+                        <p className="text-sm leading-relaxed">{content}</p>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Control Button Footer */}
+      <div className="relative z-10 bg-white/10 backdrop-blur-sm py-3 px-4 border-t border-white/20">
+        <div className="container mx-auto px-4 flex justify-center">
           {!isConnected ? (
             <Button
               onClick={handleConnect}
               disabled={connectionStatus === "connecting"}
               variant="primary"
               size="lg"
-              className="flex items-center space-x-2"
+              className="flex items-center space-x-2 px-6 py-3 text-base font-bold bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 transform hover:scale-105 transition-all duration-300 shadow-xl rounded-lg border-2 border-white/30"
             >
               <Phone className="w-5 h-5" />
               <span>
@@ -192,84 +334,56 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
               onClick={handleDisconnect}
               variant="secondary"
               size="lg"
-              className="flex items-center space-x-2"
+              className="flex items-center space-x-2 px-6 py-3 text-base font-bold bg-gradient-to-r from-red-500 to-pink-500 hover:from-red-600 hover:to-pink-600 text-white transform hover:scale-105 transition-all duration-300 shadow-xl rounded-lg border-2 border-white/30"
             >
               <PhoneOff className="w-5 h-5" />
               <span>End Call</span>
             </Button>
           )}
         </div>
+      </div>
 
-        {/* Audio Quality Information */}
-        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6">
-          <h4 className="font-semibold text-blue-900 mb-2">
-            🎯 Optimized for Premium Audio Quality
-          </h4>
-          <ul className="text-sm text-blue-800 space-y-1">
-            <li>• Echo cancellation and noise suppression enabled</li>
-            <li>• 44.1kHz sample rate for crystal clear audio</li>
-            <li>• WebSocket streaming with automatic audio buffering</li>
-            <li>• Automatic gain control for consistent volume</li>
-            <li>• Real-time empathic voice processing</li>
-          </ul>
-        </div>
+      {/* Custom styles */}
+      <style jsx global>{`
+        .custom-scrollbar {
+          scrollbar-width: thin;
+          scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
+        }
 
-        {/* Transcript Display */}
-        <div className="bg-gray-50 rounded-lg p-4">
-          <h4 className="font-semibold text-gray-900 mb-3">
-            Conversation Transcript
-          </h4>
-          <div
-            ref={transcriptRef}
-            className="h-64 overflow-y-auto bg-white rounded border p-3 space-y-2"
-          >
-            {transcript.length === 0 ? (
-              <div className="text-gray-500 text-center italic">
-                {isConnected
-                  ? "Start speaking to see the conversation..."
-                  : "Connect to begin chatting"}
-              </div>
-            ) : (
-              transcript.map((message, index) => (
-                <div
-                  key={index}
-                  className={`p-2 rounded ${
-                    message.startsWith("You:")
-                      ? "bg-blue-100 text-blue-900"
-                      : "bg-green-100 text-green-900"
-                  }`}
-                >
-                  <span className="font-medium">{message.split(":")[0]}:</span>
-                  <span className="ml-2">
-                    {message.substring(message.indexOf(":") + 1)}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+        .custom-scrollbar::-webkit-scrollbar {
+          width: 8px;
+        }
 
-        {/* Instructions */}
-        {!isConnected && (
-          <div className="bg-gray-100 rounded-lg p-4">
-            <h4 className="font-semibold text-gray-900 mb-2">Instructions</h4>
-            <ol className="text-sm text-gray-700 space-y-1 list-decimal list-inside">
-              <li>
-                Click &ldquo;Start Voice Chat&rdquo; to connect to Hume&apos;s
-                EVI
-              </li>
-              <li>Allow microphone access when prompted</li>
-              <li>
-                Start speaking naturally - the AI will respond with empathy
-              </li>
-              <li>
-                The AI can detect your emotional state and respond appropriately
-              </li>
-              <li>Conversation will appear in the transcript below</li>
-            </ol>
-          </div>
-        )}
-      </Card>
+        .custom-scrollbar::-webkit-scrollbar-track {
+          background: rgba(255, 255, 255, 0.1);
+          border-radius: 10px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+          background: rgba(255, 255, 255, 0.3);
+          border-radius: 10px;
+          transition: background 0.3s ease;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+          background: rgba(255, 255, 255, 0.5);
+        }
+
+        @keyframes fade-in {
+          from {
+            opacity: 0;
+            transform: translateY(20px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+
+        .animate-fade-in {
+          animation: fade-in 0.5s ease-out;
+        }
+      `}</style>
     </div>
   )
 }
