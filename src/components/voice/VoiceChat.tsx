@@ -1,69 +1,72 @@
-"use client"
+"use client";
 
-import { VoiceProvider, useVoice } from "@humeai/voice-react"
-import { useState, useEffect, useRef } from "react"
-import { Phone, PhoneOff } from "lucide-react"
-import Button from "@/components/ui/Button"
-import Image from "next/image"
+import { VoiceProvider, useVoice } from "@humeai/voice-react";
+import { useState, useEffect, useRef } from "react";
+import { Phone, PhoneOff } from "lucide-react";
+import Button from "@/components/ui/Button";
+import Image from "next/image";
 
 interface VoiceChatProps {
-  apiKey: string
-  configId: string
+  apiKey: string;
+  configId: string;
 }
 
-type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error"
+type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 
 function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
-  const [isConnected, setIsConnected] = useState(false)
-  const [transcript, setTranscript] = useState<string[]>([])
+  const [isConnected, setIsConnected] = useState(false);
+  const [transcript, setTranscript] = useState<string[]>([]);
   const [connectionStatus, setConnectionStatus] =
-    useState<ConnectionStatus>("disconnected")
+    useState<ConnectionStatus>("disconnected");
 
-  const transcriptRef = useRef<HTMLDivElement>(null)
+  const transcriptRef = useRef<HTMLDivElement>(null);
 
   // Use the Hume Voice hook
-  const { status, connect, disconnect, messages } = useVoice()
+  const { status, connect, disconnect, messages } = useVoice();
 
   // Auto-scroll transcript
   useEffect(() => {
     if (transcriptRef.current) {
-      transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight
+      transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
     }
-  }, [transcript])
+  }, [transcript]);
 
   // Handle status changes
   useEffect(() => {
-    const currentStatus = typeof status === "string" ? status : status.value
-    setConnectionStatus(currentStatus as ConnectionStatus)
-    setIsConnected(currentStatus === "connected")
-  }, [status])
+    const currentStatus = typeof status === "string" ? status : status.value;
+    setConnectionStatus(currentStatus as ConnectionStatus);
+    setIsConnected(currentStatus === "connected");
+  }, [status]);
 
   // Handle messages
   useEffect(() => {
     if (messages && messages.length > 0) {
-      const lastMessage = messages[messages.length - 1]
-
+      const lastMessage = messages[messages.length - 1];
+      // console.log("message:", lastMessage)
       if (
         lastMessage.type === "user_message" ||
         lastMessage.type === "assistant_message"
       ) {
-        const messageText = lastMessage.message?.content || ""
+        if (lastMessage.type === "user_message") {
+          console.log("emotion:", lastMessage.models.prosody?.scores);
+        }
+        const messageText = lastMessage.message?.content || "";
         if (messageText) {
           setTranscript((prev) => [
             ...prev,
             `${
               lastMessage.type === "user_message" ? "Robert" : "Freja"
             }: ${messageText}`,
-          ])
+          ]);
         }
       }
     }
-  }, [messages])
+  }, [messages]);
 
   // Handle connection with optimized audio setup
   const handleConnect = async () => {
     try {
-      setConnectionStatus("connecting")
+      setConnectionStatus("connecting");
 
       // Request microphone permissions with high-quality constraints
       const constraints = {
@@ -74,10 +77,10 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
           sampleRate: 44100,
           channelCount: 1,
         },
-      }
+      };
 
-      const stream = await navigator.mediaDevices.getUserMedia(constraints)
-      console.log("Audio stream acquired with high-quality settings")
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      console.log("Audio stream acquired with high-quality settings");
 
       // Connect to Hume EVI
       await connect({
@@ -86,57 +89,57 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
           value: apiKey,
         },
         configId: configId,
-      })
+      });
     } catch (error) {
-      console.error("Failed to connect:", error)
-      setConnectionStatus("error")
+      console.error("Failed to connect:", error);
+      setConnectionStatus("error");
 
       // Handle specific error cases
       if (error instanceof DOMException) {
         if (error.name === "NotAllowedError") {
           alert(
             "Microphone access denied. Please allow microphone access and try again."
-          )
+          );
         } else if (error.name === "NotFoundError") {
           alert(
             "No microphone found. Please connect a microphone and try again."
-          )
+          );
         }
       }
     }
-  }
+  };
 
   const handleDisconnect = () => {
-    disconnect()
-    setTranscript([])
-  }
+    disconnect();
+    setTranscript([]);
+  };
 
   // Get connection status display
   const getStatusColor = () => {
     switch (connectionStatus) {
       case "connected":
-        return "text-green-400"
+        return "text-green-400";
       case "connecting":
-        return "text-yellow-400"
+        return "text-yellow-400";
       case "error":
-        return "text-red-400"
+        return "text-red-400";
       default:
-        return "text-gray-400"
+        return "text-gray-400";
     }
-  }
+  };
 
   const getStatusText = () => {
     switch (connectionStatus) {
       case "connected":
-        return "Connected"
+        return "Connected";
       case "connecting":
-        return "Connecting..."
+        return "Connecting...";
       case "error":
-        return "Connection Error"
+        return "Connection Error";
       default:
-        return "Disconnected"
+        return "Disconnected";
     }
-  }
+  };
 
   return (
     <div
@@ -257,11 +260,11 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
               </div>
             ) : (
               transcript.map((message, index) => {
-                const isUser = message.startsWith("Robert:")
-                const speaker = isUser ? "Robert" : "Freja"
+                const isUser = message.startsWith("Robert:");
+                const speaker = isUser ? "Robert" : "Freja";
                 const content = message
                   .substring(message.indexOf(":") + 1)
-                  .trim()
+                  .trim();
 
                 return (
                   <div
@@ -304,7 +307,7 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
                       </div>
                     </div>
                   </div>
-                )
+                );
               })
             )}
           </div>
@@ -385,26 +388,26 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
         }
       `}</style>
     </div>
-  )
+  );
 }
 
 export default function VoiceChat({ apiKey, configId }: VoiceChatProps) {
   return (
     <VoiceProvider
       onMessage={(message) => {
-        console.log("Hume message received:", message)
+        // console.log("Hume message received:", message)
       }}
       onError={(error) => {
-        console.error("Hume error:", error)
+        console.error("Hume error:", error);
       }}
       onOpen={() => {
-        console.log("Hume connection opened")
+        console.log("Hume connection opened");
       }}
       onClose={() => {
-        console.log("Hume connection closed")
+        console.log("Hume connection closed");
       }}
     >
       <VoiceChatInner apiKey={apiKey} configId={configId} />
     </VoiceProvider>
-  )
+  );
 }
