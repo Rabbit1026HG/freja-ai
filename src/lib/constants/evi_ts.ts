@@ -1,7 +1,3 @@
-import {
-  AssistantMessage,
-  UserMessage,
-} from "hume/api/resources/empathicVoice";
 import { HumeClient } from "hume";
 import type { ChatSocket } from "hume/api/resources/empathicVoice/resources/chat";
 import {

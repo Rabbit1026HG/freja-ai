@@ -27,7 +27,7 @@ export function FaceTrackedVideo({
       return;
     }
     onVideoReady(videoElement);
-  }, []);
+  }, [onVideoReady]);
 
   const canvasElement = canvasRef.current;
   const videoElement = videoRef.current;
