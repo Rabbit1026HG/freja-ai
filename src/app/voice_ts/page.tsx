@@ -19,13 +19,7 @@ import {
   AudioRecorder,
   blobToBase64,
 } from "@/lib/constants/expression_measurement";
-import {
-  AudioPrediction,
-  Emotion,
-  EmotionName,
-  FacePrediction,
-  TrackedFace,
-} from "@/types";
+import { AudioPrediction, Emotion, FacePrediction, TrackedFace } from "@/types";
 import { VideoRecorder } from "@/lib/constants/face_measurement";
 import { FaceTrackedVideo } from "@/components/voice/FaceTrackedVideo";
 
@@ -34,7 +28,6 @@ type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 export default function VoiceTS() {
   const apiKey = process.env.NEXT_PUBLIC_HUME_API_KEY!;
   const configId = process.env.NEXT_PUBLIC_HUME_CONFIG_ID!;
-  if (!apiKey || !configId) return;
   const [isConnected, setIsConnected] = useState(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const [connectionStatus, setConnectionStatus] =
@@ -92,7 +85,7 @@ export default function VoiceTS() {
   // Hume voice script
   let chat_socket: ChatSocket | null = null;
   let recorder: MediaRecorder | null = null;
-  let player = new EVIWebAudioPlayer();
+  const player = new EVIWebAudioPlayer();
 
   async function handleChatSocketOpen() {
     console.log("Chat Socket opened");
@@ -277,7 +270,7 @@ export default function VoiceTS() {
     }
   }
 
-  async function expressionSocketOnClose(event: CloseEvent) {
+  async function expressionSocketOnClose() {
     // console.log("Expression Socket closed");
 
     if (expression_mountRef.current === true) {
@@ -430,7 +423,7 @@ export default function VoiceTS() {
     await capturePhoto();
   }
 
-  async function faceSocketOnClose(event: CloseEvent) {
+  async function faceSocketOnClose() {
     // console.log("Socket closed");
 
     if (faceMountRef.current === true) {
@@ -537,6 +530,8 @@ export default function VoiceTS() {
       socket.close();
     }
   }
+
+  if (!apiKey || !configId) return null;
 
   return (
     <div

@@ -54,7 +54,7 @@ export class VideoRecorder {
     videoElement: HTMLVideoElement,
     photoElement: HTMLCanvasElement
   ) {
-    return new Promise((resolve: (size: Size) => void, _) => {
+    return new Promise((resolve: (size: Size) => void) => {
       videoElement.addEventListener(
         "canplay",
         () => {
