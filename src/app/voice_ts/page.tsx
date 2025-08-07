@@ -1,0 +1,827 @@
+"use client";
+import Image from "next/image";
+import { useEffect, useRef, useState } from "react";
+import Button from "@/components/ui/Button";
+import { Phone, PhoneOff } from "lucide-react";
+// Hume ts modules
+import { EVIWebAudioPlayer } from "hume";
+import type {
+  ChatSocket,
+  SubscribeEvent,
+} from "hume/api/resources/empathicVoice/resources/chat";
+import type { CloseEvent } from "hume/core/websocket/events";
+import {
+  connectEVI,
+  extractTopThreeEmotions,
+  startAudioCapture,
+} from "@/lib/constants/evi_ts";
+import {
+  AudioRecorder,
+  blobToBase64,
+} from "@/lib/constants/expression_measurement";
+import {
+  AudioPrediction,
+  Emotion,
+  EmotionName,
+  FacePrediction,
+  TrackedFace,
+} from "@/types";
+import { VideoRecorder } from "@/lib/constants/face_measurement";
+import { FaceTrackedVideo } from "@/components/voice/FaceTrackedVideo";
+
+type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
+
+export default function VoiceTS() {
+  const apiKey = process.env.NEXT_PUBLIC_HUME_API_KEY!;
+  const configId = process.env.NEXT_PUBLIC_HUME_CONFIG_ID!;
+  if (!apiKey || !configId) return;
+  const [isConnected, setIsConnected] = useState(false);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const [connectionStatus, setConnectionStatus] =
+    useState<ConnectionStatus>("disconnected");
+  const [transcript, setTranscript] = useState<string[]>([]);
+
+  // Auto-scroll transcript
+  useEffect(() => {
+    if (transcriptRef.current) {
+      transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
+    }
+  }, [transcript]);
+
+  const handleConnect = async () => {
+    setConnectionStatus("connecting");
+    expression_mountRef.current = true;
+    faceMountRef.current = true;
+    chatSocketConnect();
+    faceConnect();
+    expressionConnect();
+  };
+  const handleDisconnect = async () => {
+    disconnect();
+    expressionStopEverything();
+    faceStopEverything();
+    setTranscript([]);
+  };
+  // Get connection status display
+  const getStatusColor = () => {
+    switch (connectionStatus) {
+      case "connected":
+        return "text-green-400";
+      case "connecting":
+        return "text-yellow-400";
+      case "error":
+        return "text-red-400";
+      default:
+        return "text-gray-400";
+    }
+  };
+
+  const getStatusText = () => {
+    switch (connectionStatus) {
+      case "connected":
+        return "Connected";
+      case "connecting":
+        return "Connecting...";
+      case "error":
+        return "Connection Error";
+      default:
+        return "Disconnected";
+    }
+  };
+
+  // Hume voice script
+  let chat_socket: ChatSocket | null = null;
+  let recorder: MediaRecorder | null = null;
+  let player = new EVIWebAudioPlayer();
+
+  async function handleChatSocketOpen() {
+    console.log("Chat Socket opened");
+    recorder = await startAudioCapture(chat_socket!);
+    if (chat_socket) chat_socket.sendUserInput("Hello, how are you?");
+    setIsConnected(true);
+    setConnectionStatus("connected");
+    await player.init();
+  }
+
+  async function handleChatSocketMessage(msg: SubscribeEvent) {
+    try {
+      switch (msg.type) {
+        case "chat_metadata":
+          break;
+        case "user_message": {
+          player.stop();
+          // Defensive check
+          if (!msg.message?.content) break;
+          const messageText = msg.message.content;
+          if (!msg.interim) {
+            setTranscript((prev) => [...prev, `Robert: ${messageText}`]);
+          }
+          // Log prosody scores only for user messages
+          //   if (msg.models?.prosody?.scores) {
+          //     console.log("Prosody scores:", msg.models.prosody.scores);
+          //   }
+          break;
+        }
+        case "assistant_message": {
+          if (!msg.message?.content) break;
+          const messageText = msg.message.content;
+          // Update transcript (React state setter assumed to be available in scope)
+          setTranscript((prev) => [...prev, `Freja: ${messageText}`]);
+          break;
+        }
+
+        case "audio_output":
+          // Enqueue audio data for playback asynchronously
+          await player.enqueue(msg);
+          break;
+
+        case "user_interruption":
+          console.log("User interruption detected.");
+          player.stop();
+          break;
+
+        case "error":
+          console.error(
+            `EVI Error: Code=${msg.code}, Slug=${msg.slug}, Message=${msg.message}`
+          );
+          break;
+        case "assistant_end":
+          break;
+
+        default:
+          console.warn("Unhandled message type:", msg.type, msg);
+      }
+    } catch (err) {
+      console.error("Error processing EVI message:", err, msg);
+    }
+  }
+
+  function handleChatSocketError(err: Event | Error) {
+    console.error("Socket error:", err);
+    setConnectionStatus("error");
+  }
+
+  function handleChatSocketClose(e: CloseEvent) {
+    console.log("Socket closed:", e);
+    disconnect();
+  }
+
+  function chatSocketConnect() {
+    if (chat_socket && chat_socket?.readyState < WebSocket.CLOSING) return;
+    try {
+      const handlers = {
+        open: handleChatSocketOpen,
+        message: handleChatSocketMessage,
+        error: handleChatSocketError,
+        close: handleChatSocketClose,
+      };
+      chat_socket = connectEVI(apiKey, handlers, configId);
+    } catch (err) {
+      console.error("Failed to connect EVI:", err);
+      chat_socket = null;
+      setIsConnected(false);
+    }
+  }
+
+  // console.log("Socket status:", chat_socket);
+  function disconnect() {
+    if (chat_socket && chat_socket.readyState < WebSocket.CLOSING)
+      chat_socket.close();
+    chat_socket = null;
+
+    recorder?.stream.getTracks().forEach((t) => t.stop());
+    recorder = null;
+
+    player?.dispose();
+    setConnectionStatus("disconnected");
+    setIsConnected(false);
+  }
+
+  // Hume expression measurement streaming script
+
+  const modelName = "prosody";
+  const recordingLengthMs = 500;
+  const streamWindowLengthMs = 5000;
+  const expressionSocketRef = useRef<WebSocket | null>(null);
+  const expression_recorderRef = useRef<AudioRecorder | null>(null);
+  const audioBufferRef = useRef<Blob[]>([]);
+  const expression_mountRef = useRef(true);
+  const expression_numReconnects = useRef(0);
+  const serverReadyRef = useRef(true);
+  const [predictions, setPredictions] = useState<AudioPrediction[]>([]);
+  const [expression_status, setExpressionStatus] = useState("");
+  const maxReconnects = 3;
+
+  const expression_emotions =
+    predictions.length == 0 ? [] : predictions[0].emotions;
+  if (expression_status) console.log("Voice status:", expression_status);
+  if (predictions.length != 0)
+    console.log("Voice Emotion:", expression_emotions);
+  const expression_emotions_top = extractTopThreeEmotions(expression_emotions);
+  async function expressionConnect() {
+    const socketUrl = `wss://api.hume.ai/v0/stream/models?apikey=${apiKey}`;
+
+    serverReadyRef.current = true;
+
+    // console.log(`Connecting to websocket... (using ${socketUrl})`);
+    setExpressionStatus(`Connecting to server...`);
+    expressionSocketRef.current = new WebSocket(socketUrl);
+
+    expressionSocketRef.current.onopen = expressionSocketOnOpen;
+    expressionSocketRef.current.onmessage = expressionSocketOnMessage;
+    expressionSocketRef.current.onclose = expressionSocketOnClose;
+    expressionSocketRef.current.onerror = expressionSocketOnError;
+  }
+
+  async function expressionSocketOnOpen() {
+    // console.log("Connected to Expresssion websocket");
+    setExpressionStatus("");
+
+    expression_recorderRef.current = await AudioRecorder.create();
+
+    while (expression_mountRef.current) {
+      const blob = await expression_recorderRef.current.record(
+        recordingLengthMs
+      );
+      audioBufferRef.current.push(blob);
+      if (serverReadyRef.current) {
+        expressionSendRequest();
+      }
+    }
+  }
+
+  async function expressionSocketOnMessage(event: MessageEvent) {
+    setExpressionStatus("");
+    const response = JSON.parse(event.data);
+    // console.log("Got expression response", response);
+    const newPredictions: AudioPrediction[] =
+      response[modelName]?.predictions || [];
+    // const warning = response[modelName]?.warning || "";
+    const error = response.error;
+    if (error) {
+      setExpressionStatus(error);
+      console.error(error);
+      expressionStopEverything();
+      return;
+    }
+
+    setPredictions(newPredictions);
+    if (newPredictions.length == 0) {
+      setExpressionStatus("No speech detected");
+    }
+
+    if (audioBufferRef.current.length > 0) {
+      expressionSendRequest();
+    } else {
+      serverReadyRef.current = true;
+    }
+  }
+
+  async function expressionSocketOnClose(event: CloseEvent) {
+    // console.log("Expression Socket closed");
+
+    if (expression_mountRef.current === true) {
+      setExpressionStatus("Reconnecting");
+      // console.log("Expression component still mounted, will reconnect...");
+      chatSocketConnect();
+    } else {
+      console.log("Expression component unmounted, will not reconnect...");
+    }
+  }
+
+  async function expressionSocketOnError(event: Event) {
+    console.error("Expression Socket failed to connect: ", event);
+    if (expression_numReconnects.current > maxReconnects) {
+      setExpressionStatus(`Failed to connect to the Hume API.
+      Please log out and verify that your API key is correct.`);
+      expressionStopEverything();
+    } else {
+      expression_numReconnects.current++;
+      console.warn(`Connection attempt ${expression_numReconnects.current}`);
+    }
+  }
+
+  function expressionStopEverything() {
+    // console.log("Stopping expression everything...");
+    expression_mountRef.current = false;
+    const expressionSocket = expressionSocketRef.current;
+    if (expressionSocket) {
+      // console.log("Closing expression expressionSocket");
+      expressionSocket.close();
+      expressionSocketRef.current = null;
+    } else {
+      console.warn("Could not close expression socket, not initialized yet");
+    }
+    const recorder = expression_recorderRef.current;
+    if (recorder) {
+      // console.log("Stopping expression recorder");
+      recorder.stopRecording();
+      expression_recorderRef.current = null;
+    } else {
+      console.warn("Could not stop expression recorder, not initialized yet");
+    }
+  }
+
+  async function expressionSendRequest() {
+    // console.log(
+    //   `Will send ${audioBufferRef.current.length} recorded expression blobs to server`
+    // );
+
+    const expressionSocket = expressionSocketRef.current;
+
+    if (!expressionSocket) {
+      // console.log("No expression socket on state");
+      return;
+    }
+
+    if (expressionSocket.readyState === WebSocket.OPEN) {
+      const combinedBlob = new Blob(audioBufferRef.current);
+      serverReadyRef.current = false;
+      audioBufferRef.current = [];
+
+      const encodedBlob = await blobToBase64(combinedBlob);
+      const response = JSON.stringify({
+        data: encodedBlob,
+        models: {
+          [modelName]: {},
+        },
+        stream_window_ms: streamWindowLengthMs,
+      });
+
+      expressionSocket.send(response);
+    } else {
+      // console.log("Expression Socket not open");
+      expressionSocket.close();
+    }
+  }
+
+  // Hume Face expression script
+  const faceSocketRef = useRef<WebSocket | null>(null);
+  const faceRecorderRef = useRef<VideoRecorder | null>(null);
+  const facePhotoRef = useRef<HTMLCanvasElement | null>(null);
+  const faceMountRef = useRef(true);
+  const faceRecorderCreated = useRef(false);
+  const faceNumReconnects = useRef(0);
+  const [trackedFaces, setTrackedFaces] = useState<TrackedFace[]>([]);
+  const [faceEmotions, setFaceEmotions] = useState<Emotion[]>([]);
+  const [faceStatus, setFaceStatus] = useState("");
+  if (faceStatus) console.log("Face status:", faceStatus);
+  if (faceEmotions) console.log("Face emotions:", faceEmotions);
+  const face_emotions_top = extractTopThreeEmotions(faceEmotions);
+
+  function faceConnect() {
+    const faceOldSocket = faceSocketRef.current;
+    if (faceOldSocket && faceOldSocket.readyState === WebSocket.OPEN) {
+      console.log("Socket already exists, will not create");
+    } else {
+      const endpointUrl = `wss://api.hume.ai/v0/stream/models`;
+      const socketUrl = `${endpointUrl}?apikey=${apiKey}`;
+      // console.log(`Connecting to websocket... (using ${endpointUrl})`);
+      setFaceStatus(`Connecting to server...`);
+      const faceSocket = new WebSocket(socketUrl);
+      faceSocket.onopen = faceSocketOnOpen;
+      faceSocket.onmessage = faceSocketOnMessage;
+      faceSocket.onclose = faceSocketOnClose;
+      faceSocket.onerror = faceSocketOnError;
+      faceSocketRef.current = faceSocket;
+    }
+  }
+
+  async function faceSocketOnOpen() {
+    // console.log("Connected to websocket");
+    setFaceStatus("Connecting to webcam...");
+    if (faceRecorderRef.current) {
+      // console.log("Video recorder found, will use open socket");
+      await capturePhoto();
+    } else {
+      console.warn("No video recorder exists yet to use with the open socket");
+    }
+  }
+
+  async function faceSocketOnMessage(event: MessageEvent) {
+    setFaceStatus("");
+    const response = JSON.parse(event.data);
+    // console.log("Got response", response);
+    const facePredictions: FacePrediction[] = response.face?.predictions || [];
+    const warning = response.face?.warning || "";
+    const error = response.error;
+    if (error) {
+      setFaceStatus(error);
+      console.error(error);
+      faceStopEverything();
+      return;
+    }
+
+    if (facePredictions.length === 0) {
+      setFaceStatus(warning.replace(".", ""));
+      setFaceEmotions([]);
+    }
+
+    const newTrackedFaces: TrackedFace[] = [];
+    facePredictions.forEach(async (pred: FacePrediction, dataIndex: number) => {
+      newTrackedFaces.push({ boundingBox: pred.bbox });
+      if (dataIndex === 0) {
+        const newEmotions = pred.emotions;
+        setFaceEmotions(newEmotions);
+      }
+    });
+    setTrackedFaces(newTrackedFaces);
+
+    await capturePhoto();
+  }
+
+  async function faceSocketOnClose(event: CloseEvent) {
+    // console.log("Socket closed");
+
+    if (faceMountRef.current === true) {
+      setFaceStatus("Reconnecting");
+      // console.log("Component still mounted, will reconnect...");
+      faceConnect();
+    } else {
+      console.log("Component unmounted, will not reconnect...");
+    }
+  }
+
+  async function faceSocketOnError(event: Event) {
+    console.error("Socket failed to connect: ", event);
+    if (faceNumReconnects.current >= maxReconnects) {
+      setFaceStatus(`Failed to connect to the Hume API.
+      Please log out and verify that your API key is correct.`);
+      faceStopEverything();
+    } else {
+      faceNumReconnects.current++;
+      console.warn(`Connection attempt ${faceNumReconnects.current}`);
+    }
+  }
+
+  function faceStopEverything() {
+    // console.log("Stopping everything...");
+    faceMountRef.current = false;
+    const socket = faceSocketRef.current;
+    if (socket) {
+      // console.log("Closing socket");
+      socket.close();
+      faceSocketRef.current = null;
+    } else {
+      console.warn("Could not close socket, not initialized yet");
+    }
+    const recorder = faceRecorderRef.current;
+    if (recorder) {
+      // console.log("Stopping recorder");
+      recorder.stopRecording();
+      faceRecorderRef.current = null;
+    } else {
+      console.warn("Could not stop recorder, not initialized yet");
+    }
+  }
+
+  async function onVideoReady(videoElement: HTMLVideoElement) {
+    // console.log("Video element is ready");
+
+    if (!facePhotoRef.current) {
+      console.error("No photo element found");
+      return;
+    }
+
+    if (!faceRecorderRef.current && faceRecorderCreated.current === false) {
+      // console.log("No recorder yet, creating one now");
+      faceRecorderCreated.current = true;
+      const recorder = await VideoRecorder.create(
+        videoElement,
+        facePhotoRef.current
+      );
+
+      faceRecorderRef.current = recorder;
+      const socket = faceSocketRef.current;
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        // console.log("Socket open, will use the new recorder");
+        await capturePhoto();
+      } else {
+        console.warn("No socket available for sending photos");
+      }
+    }
+  }
+
+  async function capturePhoto() {
+    const recorder = faceRecorderRef.current;
+
+    if (!recorder) {
+      // console.error("No recorder found");
+      return;
+    }
+
+    const photoBlob = await recorder.takePhoto();
+    faceSendRequest(photoBlob);
+  }
+
+  async function faceSendRequest(photoBlob: Blob) {
+    const socket = faceSocketRef.current;
+
+    if (!socket) {
+      // console.error("No socket found");
+      return;
+    }
+
+    const encodedBlob = await blobToBase64(photoBlob);
+    const requestData = JSON.stringify({
+      data: encodedBlob,
+      models: {
+        face: {},
+      },
+    });
+
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(requestData);
+    } else {
+      console.error("Socket connection not open. Will not capture a photo");
+      socket.close();
+    }
+  }
+
+  return (
+    <div
+      className="flex flex-col h-screen w-full relative"
+      style={{
+        backgroundImage: "url('/background.png')",
+        backgroundSize: "cover",
+        backgroundPosition: "center top",
+        backgroundRepeat: "no-repeat",
+      }}
+    >
+      <div className="absolute top-[100px] right-0">
+        <div className="md:flex">
+          <FaceTrackedVideo
+            className="mb-6"
+            onVideoReady={onVideoReady}
+            trackedFaces={trackedFaces}
+            width={500}
+            height={375}
+          />
+        </div>
+        <canvas className="hidden" ref={facePhotoRef}></canvas>
+      </div>
+      {/* Background overlay */}
+      <div className="absolute inset-0 bg-gradient-to-br from-black/40 via-black/20 to-black/40"></div>
+      <div className="absolute inset-0 bg-black/10 backdrop-blur-[1px]"></div>
+
+      {/* Header Section */}
+      <div className="relative z-10 bg-gradient-to-r from-blue-600/90 to-purple-600/90 backdrop-blur-sm py-2 px-4 shadow-lg border-b border-white/20">
+        <div className="container mx-auto px-4">
+          <div className="flex items-center justify-between">
+            {/* Logo */}
+            <div className="flex items-center">
+              <Image
+                src="/logo.png"
+                alt="Logo"
+                width={50}
+                height={25}
+                className="h-6 w-auto"
+                priority
+              />
+            </div>
+
+            {/* Connection Status */}
+            <div className="flex items-center space-x-2 bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1 border border-white/30">
+              <div
+                className={`w-2 h-2 rounded-full ${
+                  connectionStatus === "connected"
+                    ? "bg-green-500 animate-pulse shadow-lg shadow-green-500/50"
+                    : connectionStatus === "connecting"
+                    ? "bg-yellow-500 animate-ping shadow-lg shadow-yellow-500/50"
+                    : connectionStatus === "error"
+                    ? "bg-red-500 animate-bounce shadow-lg shadow-red-500/50"
+                    : "bg-gray-400"
+                }`}
+              />
+              <span className={`font-medium text-sm ${getStatusColor()}`}>
+                {getStatusText()}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Participants Bar */}
+      <div className="relative z-10 bg-white/10 backdrop-blur-sm py-2 px-4 border-b border-white/20">
+        <div className="container mx-auto px-4">
+          <div className="flex items-center justify-between">
+            {/* User Info */}
+            <div className="flex items-center space-x-2">
+              <div className="relative">
+                <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-full border-2 border-white shadow-lg flex items-center justify-center text-sm">
+                  👨‍💼
+                </div>
+                <div className="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-green-500 rounded-full border border-white animate-pulse"></div>
+              </div>
+              <div>
+                <h3 className="font-bold text-white text-xs">Robert</h3>
+                <p className="text-xs text-white/70">You</p>
+              </div>
+            </div>
+
+            {/* AI Info */}
+            <div className="flex items-center space-x-2">
+              <div>
+                <h3 className="font-bold text-white text-xs text-right">
+                  Freja
+                </h3>
+                <p className="text-xs text-white/70 text-right">AI Assistant</p>
+              </div>
+              <div className="relative">
+                <Image
+                  src="/chatuser.png"
+                  alt="Freja"
+                  width={32}
+                  height={32}
+                  className="w-8 h-8 rounded-full border-2 border-white shadow-lg"
+                />
+                <div
+                  className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-white ${
+                    isConnected ? "bg-purple-500 animate-pulse" : "bg-gray-400"
+                  }`}
+                ></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Conversation Area */}
+      <div className="relative z-10 flex-1 flex flex-col overflow-hidden min-h-0">
+        <div
+          ref={transcriptRef}
+          className="flex-1 overflow-y-auto px-4 py-6 space-y-3 custom-scrollbar"
+        >
+          <div className="container mx-auto px-4 max-w-3xl h-full">
+            {transcript.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-full text-center">
+                <div />
+                {/* <div className="bg-white/20 backdrop-blur-md rounded-xl p-6 border border-white/30">
+                    <p className="text-lg font-medium text-white mb-1">
+                    {isConnected
+                        ? "Start speaking with Freja..."
+                        : "Ready to connect"}
+                    </p>
+                    <p className="text-white/70 text-sm">
+                    Your conversation will appear here
+                    </p>
+                </div> */}
+              </div>
+            ) : (
+              transcript.map((message, index) => {
+                const isUser = message.startsWith("Robert:");
+                const speaker = isUser ? "Robert" : "Freja";
+                const content = message
+                  .substring(message.indexOf(":") + 1)
+                  .trim();
+
+                return (
+                  <div
+                    key={index}
+                    className={`flex mb-4 animate-fade-in ${
+                      isUser ? "justify-end" : "justify-start"
+                    }`}
+                  >
+                    <div
+                      className={`flex items-start space-x-2 max-w-sm lg:max-w-md ${
+                        isUser ? "flex-row-reverse space-x-reverse" : ""
+                      }`}
+                    >
+                      <div className="flex-shrink-0">
+                        {isUser ? (
+                          <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-full border-2 border-white shadow-lg flex items-center justify-center text-sm">
+                            👨‍💼
+                          </div>
+                        ) : (
+                          <Image
+                            src="/chatuser.png"
+                            alt={speaker}
+                            width={32}
+                            height={32}
+                            className="w-8 h-8 rounded-full border-2 border-white shadow-lg"
+                          />
+                        )}
+                      </div>
+                      <div
+                        className={`rounded-xl px-4 py-3 shadow-lg backdrop-blur-sm border border-white/20 ${
+                          isUser
+                            ? "bg-gradient-to-r from-blue-500/90 to-blue-600/90 text-white"
+                            : "bg-gradient-to-r from-purple-500/90 to-pink-500/90 text-white"
+                        }`}
+                      >
+                        <p className="text-xs font-semibold mb-1 opacity-90">
+                          {speaker}
+                        </p>
+                        <p className="text-sm leading-relaxed">{content}</p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Control Button Footer */}
+      <div className="relative z-10 bg-white/10 backdrop-blur-sm py-3 px-4 border-t border-white/20">
+        <div className="container mx-auto px-4 flex justify-center">
+          {!isConnected ? (
+            <Button
+              onClick={handleConnect}
+              disabled={connectionStatus === "connecting"}
+              variant="primary"
+              size="lg"
+              className="flex items-center space-x-2 px-6 py-3 text-base font-bold bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 transform hover:scale-105 transition-all duration-300 shadow-xl rounded-lg border-2 border-white/30"
+            >
+              <Phone className="w-5 h-5" />
+              <span>
+                {connectionStatus === "connecting"
+                  ? "Connecting..."
+                  : "Start Voice Chat"}
+              </span>
+            </Button>
+          ) : (
+            <Button
+              onClick={handleDisconnect}
+              variant="secondary"
+              size="lg"
+              className="flex items-center space-x-2 px-6 py-3 text-base font-bold bg-gradient-to-r from-red-500 to-pink-500 hover:from-red-600 hover:to-pink-600 text-white transform hover:scale-105 transition-all duration-300 shadow-xl rounded-lg border-2 border-white/30"
+            >
+              <PhoneOff className="w-5 h-5" />
+              <span>End Call</span>
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="w-full h-[100px] bg-white z-10 text-black p-5 rounded-md">
+        <div className="flex gap-2 w-full h-full">
+          <div className="flex-1 flex flex-col gap-2 border-r-2 border-black">
+            <p className="text-md text-center">Voice Expresssion</p>
+            <div className="flex gap-2">
+              {expression_emotions_top.map((emotion, index) => (
+                <div className="flex gap-2 w-full items-center" key={index}>
+                  <p className="flex-1 text-md">{emotion.name} :</p>
+                  <p className="flex-1 text-md">{emotion.score}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="flex-1 flex flex-col gap-2">
+            <p className="text-md text-center">Face Expresssion</p>
+            <div className="flex gap-2">
+              {face_emotions_top.map((emotion, index) => (
+                <div className="flex gap-2 w-full items-center" key={index}>
+                  <p className="flex-1 text-md">{emotion.name} :</p>
+                  <p className="flex-1 text-md">{emotion.score}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Custom styles */}
+      <style jsx global>{`
+        .custom-scrollbar {
+          scrollbar-width: thin;
+          scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar {
+          width: 8px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-track {
+          background: rgba(255, 255, 255, 0.1);
+          border-radius: 10px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+          background: rgba(255, 255, 255, 0.3);
+          border-radius: 10px;
+          transition: background 0.3s ease;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+          background: rgba(255, 255, 255, 0.5);
+        }
+
+        @keyframes fade-in {
+          from {
+            opacity: 0;
+            transform: translateY(20px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+
+        .animate-fade-in {
+          animation: fade-in 0.5s ease-out;
+        }
+      `}</style>
+    </div>
+  );
+}
