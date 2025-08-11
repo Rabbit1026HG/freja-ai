@@ -32,7 +32,7 @@ export function KalmanEmotionDisplay({ result, className = '' }: KalmanEmotionDi
   };
 
   return (
-    <div className={`bg-white rounded-lg p-4 shadow-md ${className}`}>
+    <div className={`bg-white bg-opacity-10 rounded-lg p-4 shadow-md ${className}`}>
       <div className="mb-4">
         <h3 className="text-lg font-semibold text-gray-800 mb-2">Kalman Filter Results</h3>
         <div className="text-sm text-gray-600">
@@ -70,6 +70,7 @@ export function KalmanEmotionDisplay({ result, className = '' }: KalmanEmotionDi
         <div className="space-y-2">
           {Object.entries(result.blend)
             .sort(([, a], [, b]) => b - a)
+            .slice(0, 5)
             .map(([emotion, score]) => (
               <div key={emotion} className="flex items-center justify-between">
                 <span className="text-sm text-gray-600">{emotion}:</span>
