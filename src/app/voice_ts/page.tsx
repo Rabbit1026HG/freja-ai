@@ -22,6 +22,8 @@ import {
 import { AudioPrediction, Emotion, FacePrediction, TrackedFace } from "@/types";
 import { VideoRecorder } from "@/lib/constants/face_measurement";
 import { FaceTrackedVideo } from "@/components/voice/FaceTrackedVideo";
+import { useEmotionKalmanFilter } from "@/hooks/useEmotionKalmanFilter";
+import { KalmanEmotionDisplay } from "@/components/voice/KalmanEmotionDisplay";
 
 type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 
@@ -33,6 +35,16 @@ export default function VoiceTS() {
   const [connectionStatus, setConnectionStatus] =
     useState<ConnectionStatus>("disconnected");
   const [transcript, setTranscript] = useState<string[]>([]);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Kalman filter for emotion smoothing
+  const {
+    filteredResult,
+    // debugInfo,
+    updateFaceEmotions,
+    updateProsodyEmotions,
+    resetFilter,
+  } = useEmotionKalmanFilter(0.01, 0.1);
 
   // Auto-scroll transcript
   useEffect(() => {
@@ -41,8 +53,25 @@ export default function VoiceTS() {
     }
   }, [transcript]);
 
+  // Ensure we clean up all streams/sockets when component unmounts
+  useEffect(() => {
+    return () => {
+      try {
+        disconnect();
+      } catch {}
+      try {
+        expressionStopEverything();
+      } catch {}
+      try {
+        faceStopEverything();
+      } catch {}
+    };
+  }, []);
+
   const handleConnect = async () => {
+    if (isConnected || connectionStatus === "connecting") return;
     setConnectionStatus("connecting");
+    setErrorMessage(null);
     expression_mountRef.current = true;
     faceMountRef.current = true;
     chatSocketConnect();
@@ -54,6 +83,8 @@ export default function VoiceTS() {
     expressionStopEverything();
     faceStopEverything();
     setTranscript([]);
+    setErrorMessage(null);
+    resetFilter();
   };
   // Get connection status display
   const getStatusColor = () => {
@@ -83,17 +114,29 @@ export default function VoiceTS() {
   };
 
   // Hume voice script
-  let chat_socket: ChatSocket | null = null;
-  let recorder: MediaRecorder | null = null;
-  const player = new EVIWebAudioPlayer();
+  const chatSocketRef = useRef<ChatSocket | null>(null);
+  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
+  const playerRef = useRef<EVIWebAudioPlayer | null>(null);
 
   async function handleChatSocketOpen() {
-    console.log("Chat Socket opened");
-    recorder = await startAudioCapture(chat_socket!);
-    if (chat_socket) chat_socket.sendUserInput("Hello, how are you?");
-    setIsConnected(true);
-    setConnectionStatus("connected");
-    await player.init();
+    try {
+      console.log("Chat Socket opened");
+      if (!playerRef.current) {
+        playerRef.current = new EVIWebAudioPlayer();
+      }
+      await playerRef.current.init();
+      voiceRecorderRef.current = await startAudioCapture(chatSocketRef.current!);
+      // if (chatSocketRef.current) chatSocketRef.current.sendUserInput("Hello, how are you?");
+      setIsConnected(true);
+      setConnectionStatus("connected");
+      setErrorMessage(null);
+    } catch (err) {
+      console.error("Failed during chat socket open:", err);
+      setConnectionStatus("error");
+      setErrorMessage(
+        "Failed to initialize audio. Please check microphone permissions and try again."
+      );
+    }
   }
 
   async function handleChatSocketMessage(msg: SubscribeEvent) {
@@ -102,7 +145,7 @@ export default function VoiceTS() {
         case "chat_metadata":
           break;
         case "user_message": {
-          player.stop();
+          playerRef.current?.stop();
           // Defensive check
           if (!msg.message?.content) break;
           const messageText = msg.message.content;
@@ -125,18 +168,23 @@ export default function VoiceTS() {
 
         case "audio_output":
           // Enqueue audio data for playback asynchronously
-          await player.enqueue(msg);
+          try {
+            await playerRef.current?.enqueue(msg);
+          } catch (err) {
+            console.error("Audio playback failed:", err);
+          }
           break;
 
         case "user_interruption":
           console.log("User interruption detected.");
-          player.stop();
+          playerRef.current?.stop();
           break;
 
         case "error":
           console.error(
             `EVI Error: Code=${msg.code}, Slug=${msg.slug}, Message=${msg.message}`
           );
+          setErrorMessage(`Voice service error: ${msg.message ?? "Unknown error"}`);
           break;
         case "assistant_end":
           break;
@@ -146,12 +194,14 @@ export default function VoiceTS() {
       }
     } catch (err) {
       console.error("Error processing EVI message:", err, msg);
+      setErrorMessage("Error processing voice data. See console for details.");
     }
   }
 
   function handleChatSocketError(err: Event | Error) {
     console.error("Socket error:", err);
     setConnectionStatus("error");
+    setErrorMessage("Voice connection error. Please try reconnecting.");
   }
 
   function handleChatSocketClose(e: CloseEvent) {
@@ -160,7 +210,11 @@ export default function VoiceTS() {
   }
 
   function chatSocketConnect() {
-    if (chat_socket && chat_socket?.readyState < WebSocket.CLOSING) return;
+    if (
+      chatSocketRef.current &&
+      chatSocketRef.current?.readyState < WebSocket.CLOSING
+    )
+      return;
     try {
       const handlers = {
         open: handleChatSocketOpen,
@@ -168,26 +222,37 @@ export default function VoiceTS() {
         error: handleChatSocketError,
         close: handleChatSocketClose,
       };
-      chat_socket = connectEVI(apiKey, handlers, configId);
+      chatSocketRef.current = connectEVI(apiKey, handlers, configId);
     } catch (err) {
       console.error("Failed to connect EVI:", err);
-      chat_socket = null;
+      chatSocketRef.current = null;
       setIsConnected(false);
+      setConnectionStatus("error");
+      setErrorMessage(
+        "Unable to connect to voice service. Check your network and API key."
+      );
     }
   }
 
   // console.log("Socket status:", chat_socket);
   function disconnect() {
-    if (chat_socket && chat_socket.readyState < WebSocket.CLOSING)
-      chat_socket.close();
-    chat_socket = null;
+    try {
+      if (
+        chatSocketRef.current &&
+        chatSocketRef.current.readyState < WebSocket.CLOSING
+      )
+        chatSocketRef.current.close();
+      chatSocketRef.current = null;
 
-    recorder?.stream.getTracks().forEach((t) => t.stop());
-    recorder = null;
+      voiceRecorderRef.current?.stream.getTracks().forEach((t) => t.stop());
+      voiceRecorderRef.current = null;
 
-    player?.dispose();
-    setConnectionStatus("disconnected");
-    setIsConnected(false);
+      playerRef.current?.dispose();
+      playerRef.current = null;
+    } finally {
+      setConnectionStatus("disconnected");
+      setIsConnected(false);
+    }
   }
 
   // Hume expression measurement streaming script
@@ -261,6 +326,10 @@ export default function VoiceTS() {
     setPredictions(newPredictions);
     if (newPredictions.length == 0) {
       setExpressionStatus("No speech detected");
+    } else {
+      // Update Kalman filter with prosody emotions
+      const prosodyEmotions = newPredictions[0]?.emotions || [];
+      updateProsodyEmotions(prosodyEmotions);
     }
 
     if (audioBufferRef.current.length > 0) {
@@ -276,7 +345,7 @@ export default function VoiceTS() {
     if (expression_mountRef.current === true) {
       setExpressionStatus("Reconnecting");
       // console.log("Expression component still mounted, will reconnect...");
-      chatSocketConnect();
+      expressionConnect();
     } else {
       console.log("Expression component unmounted, will not reconnect...");
     }
@@ -287,6 +356,9 @@ export default function VoiceTS() {
     if (expression_numReconnects.current > maxReconnects) {
       setExpressionStatus(`Failed to connect to the Hume API.
       Please log out and verify that your API key is correct.`);
+      setErrorMessage(
+        "Failed to connect for voice expression analysis. Please verify API key and retry."
+      );
       expressionStopEverything();
     } else {
       expression_numReconnects.current++;
@@ -416,6 +488,8 @@ export default function VoiceTS() {
       if (dataIndex === 0) {
         const newEmotions = pred.emotions;
         setFaceEmotions(newEmotions);
+        // Update Kalman filter with face emotions
+        updateFaceEmotions(newEmotions);
       }
     });
     setTrackedFaces(newTrackedFaces);
@@ -440,6 +514,9 @@ export default function VoiceTS() {
     if (faceNumReconnects.current >= maxReconnects) {
       setFaceStatus(`Failed to connect to the Hume API.
       Please log out and verify that your API key is correct.`);
+      setErrorMessage(
+        "Failed to connect for face expression analysis. Please verify API key and retry."
+      );
       faceStopEverything();
     } else {
       faceNumReconnects.current++;
@@ -463,6 +540,7 @@ export default function VoiceTS() {
       // console.log("Stopping recorder");
       recorder.stopRecording();
       faceRecorderRef.current = null;
+      faceRecorderCreated.current = false;
     } else {
       console.warn("Could not stop recorder, not initialized yet");
     }
@@ -535,7 +613,7 @@ export default function VoiceTS() {
 
   return (
     <div
-      className="flex flex-col h-screen w-full relative"
+      className="flex flex-col min-h-screen w-full relative"
       style={{
         backgroundImage: "url('/background.png')",
         backgroundSize: "cover",
@@ -596,6 +674,13 @@ export default function VoiceTS() {
         </div>
       </div>
 
+      {/* Error Banner */}
+      {errorMessage && (
+        <div className="relative z-10 bg-red-600/80 text-white text-sm px-4 py-2 border-b border-white/20">
+          <div className="container mx-auto px-4">{errorMessage}</div>
+        </div>
+      )}
+
       {/* Participants Bar */}
       <div className="relative z-10 bg-white/10 backdrop-blur-sm py-2 px-4 border-b border-white/20">
         <div className="container mx-auto px-4">
@@ -642,7 +727,7 @@ export default function VoiceTS() {
       </div>
 
       {/* Conversation Area */}
-      <div className="relative z-10 flex-1 flex flex-col overflow-hidden min-h-0">
+      <div className="relative z-10 flex-1 flex flex-col overflow-hidden max-h-[500px]">
         <div
           ref={transcriptRef}
           className="flex-1 overflow-y-auto px-4 py-6 space-y-3 custom-scrollbar"
@@ -749,10 +834,16 @@ export default function VoiceTS() {
           )}
         </div>
       </div>
-      <div className="w-full h-[100px] bg-white z-10 text-black p-5 rounded-md">
+      {/* Kalman Filter Results */}
+      <div className="w-full  z-10 p-4">
+        <KalmanEmotionDisplay result={filteredResult} className="w-full" />
+      </div>
+
+      {/* Raw Emotion Data */}
+      <div className="w-full h-[100px] bg-gray-100 z-10 text-black p-5 rounded-md">
         <div className="flex gap-2 w-full h-full">
           <div className="flex-1 flex flex-col gap-2 border-r-2 border-black">
-            <p className="text-md text-center">Voice Expresssion</p>
+            <p className="text-md text-center font-semibold">Raw Voice Expression</p>
             <div className="flex gap-2">
               {expression_emotions_top.map((emotion, index) => (
                 <div className="flex gap-2 w-full items-center" key={index}>
@@ -763,7 +854,7 @@ export default function VoiceTS() {
             </div>
           </div>
           <div className="flex-1 flex flex-col gap-2">
-            <p className="text-md text-center">Face Expresssion</p>
+            <p className="text-md text-center font-semibold">Raw Face Expression</p>
             <div className="flex gap-2">
               {face_emotions_top.map((emotion, index) => (
                 <div className="flex gap-2 w-full items-center" key={index}>
@@ -775,6 +866,21 @@ export default function VoiceTS() {
           </div>
         </div>
       </div>
+
+      {/* Debug Panel */}
+      {/* {debugInfo && (
+        <div className="w-full bg-gray-800 text-white z-10 p-4 text-xs">
+          <h4 className="font-semibold mb-2">Kalman Filter Debug Info:</h4>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <p><strong>State:</strong> {JSON.stringify(debugInfo.state, null, 2)}</p>
+            </div>
+            <div>
+              <p><strong>Covariance:</strong> {JSON.stringify(debugInfo.covariance, null, 2)}</p>
+            </div>
+          </div>
+        </div>
+      )} */}
 
       {/* Custom styles */}
       <style jsx global>{`
