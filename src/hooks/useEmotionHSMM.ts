@@ -4,10 +4,12 @@ import { EmotionData, KalmanEmotionResult } from '@/lib/utils/emotionKalmanFilte
 
 // Default HSMM configuration
 const DEFAULT_HSMM_CONFIG: HSMMConfig = {
-  maxDuration: 20, // D_max: maximum segment duration
-  lookAhead: 3, // K: look-ahead for fixed-lag smoothing
+  maxDuration: 20, // D_max: maximum segment duration (15-30 frames)
+  lookAhead: 3, // K: look-ahead for fixed-lag smoothing (2-5 frames)
   beamThreshold: 5.0, // M: beam pruning threshold
-  temperature: 1.0, // Temperature for softmax
+  temperature: 1.0, // Temperature for softmax calibration
+  emissionType: 'categorical', // Use categorical emissions (faster)
+  durationType: 'poisson', // Use Poisson durations (good default)
   emotionStates: [
     'Neutral',
     'Joy',
