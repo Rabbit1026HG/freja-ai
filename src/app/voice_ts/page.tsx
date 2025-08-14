@@ -23,7 +23,9 @@ import { AudioPrediction, Emotion, FacePrediction, TrackedFace } from "@/types";
 import { VideoRecorder } from "@/lib/constants/face_measurement";
 import { FaceTrackedVideo } from "@/components/voice/FaceTrackedVideo";
 import { useEmotionKalmanFilter } from "@/hooks/useEmotionKalmanFilter";
+import { useEmotionHSMM } from "@/hooks/useEmotionHSMM";
 import { KalmanEmotionDisplay } from "@/components/voice/KalmanEmotionDisplay";
+import { HSMMEmotionDisplay } from "@/components/voice/HSMMEmotionDisplay";
 
 type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 
@@ -44,7 +46,18 @@ export default function VoiceTS() {
     updateFaceEmotions,
     updateProsodyEmotions,
     resetFilter,
+    getCurrentResult,
   } = useEmotionKalmanFilter(0.01, 0.1);
+
+  // HSMM for fusion and stability
+  const {
+    updateEmotions: updateHSMMEmotions,
+    resetHSMM,
+    // currentState: hsmmCurrentState,
+    // stabilityAnalysis,
+    hsmmResult,
+    fusionWeights,
+  } = useEmotionHSMM();
 
   // Auto-scroll transcript
   useEffect(() => {
@@ -85,6 +98,7 @@ export default function VoiceTS() {
     setTranscript([]);
     setErrorMessage(null);
     resetFilter();
+    resetHSMM();
   };
   // Get connection status display
   const getStatusColor = () => {
@@ -330,6 +344,13 @@ export default function VoiceTS() {
       // Update Kalman filter with prosody emotions
       const prosodyEmotions = newPredictions[0]?.emotions || [];
       updateProsodyEmotions(prosodyEmotions);
+      
+      // Update HSMM with both face and voice emotions
+      const currentFaceEmotions = faceEmotions || [];
+      const kalmanResult = getCurrentResult();
+      if (kalmanResult) {
+        updateHSMMEmotions(currentFaceEmotions, prosodyEmotions, kalmanResult);
+      }
     }
 
     if (audioBufferRef.current.length > 0) {
@@ -490,6 +511,13 @@ export default function VoiceTS() {
         setFaceEmotions(newEmotions);
         // Update Kalman filter with face emotions
         updateFaceEmotions(newEmotions);
+        
+        // Update HSMM with both face and voice emotions
+        const currentProsodyEmotions = predictions.length > 0 ? predictions[0]?.emotions || [] : [];
+        const kalmanResult = getCurrentResult();
+        if (kalmanResult) {
+          updateHSMMEmotions(newEmotions, currentProsodyEmotions, kalmanResult);
+        }
       }
     });
     setTrackedFaces(newTrackedFaces);
@@ -615,7 +643,7 @@ export default function VoiceTS() {
     <div
       className="flex flex-col min-h-screen w-full relative"
       style={{
-        backgroundImage: "url('/background.png')",
+        // backgroundImage: "url('/background.png')",
         backgroundSize: "cover",
         backgroundPosition: "center top",
         backgroundRepeat: "no-repeat",
@@ -835,8 +863,17 @@ export default function VoiceTS() {
         </div>
       </div>
       {/* Kalman Filter Results */}
-      <div className="w-full  z-10 p-4">
+      <div className="w-full z-10 p-4">
         <KalmanEmotionDisplay result={filteredResult} className="w-full" />
+      </div>
+
+      {/* HSMM Results */}
+      <div className="w-full z-10 p-4">
+        <HSMMEmotionDisplay 
+          result={hsmmResult} 
+          fusionWeights={fusionWeights} 
+          className="w-full" 
+        />
       </div>
 
       {/* Raw Emotion Data */}
