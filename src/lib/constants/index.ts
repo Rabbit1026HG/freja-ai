@@ -18,10 +18,6 @@ export const navItems = [
     href: "/voice_ts",
   },
   {
-    title: "Multiplexed Voice",
-    href: "/voice_multiplexed",
-  },
-  {
     title: "About",
     href: "/about",
   },
