@@ -42,7 +42,6 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
   useEffect(() => {
     if (messages && messages.length > 0) {
       const lastMessage = messages[messages.length - 1];
-      // console.log("message:", lastMessage)
       if (
         lastMessage.type === "user_message" ||
         lastMessage.type === "assistant_message"
@@ -68,18 +67,6 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
     try {
       setConnectionStatus("connecting");
 
-      // Request microphone permissions with high-quality constraints
-      const constraints = {
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          sampleRate: 44100,
-          channelCount: 1,
-        },
-      };
-
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
       console.log("Audio stream acquired with high-quality settings");
 
       // Connect to Hume EVI
@@ -247,16 +234,6 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
             {transcript.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full text-center">
                 <div />
-                {/* <div className="bg-white/20 backdrop-blur-md rounded-xl p-6 border border-white/30">
-                  <p className="text-lg font-medium text-white mb-1">
-                    {isConnected
-                      ? "Start speaking with Freja..."
-                      : "Ready to connect"}
-                  </p>
-                  <p className="text-white/70 text-sm">
-                    Your conversation will appear here
-                  </p>
-                </div> */}
               </div>
             ) : (
               transcript.map((message, index) => {
@@ -394,7 +371,7 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
 export default function VoiceChat({ apiKey, configId }: VoiceChatProps) {
   return (
     <VoiceProvider
-      onMessage={(message) => {
+      onMessage={() => {
         // console.log("Hume message received:", message)
       }}
       onError={(error) => {
