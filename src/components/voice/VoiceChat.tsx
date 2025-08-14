@@ -79,7 +79,7 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
         },
       };
 
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      // const stream = await navigator.mediaDevices.getUserMedia(constraints);
       console.log("Audio stream acquired with high-quality settings");
 
       // Connect to Hume EVI
@@ -394,7 +394,7 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
 export default function VoiceChat({ apiKey, configId }: VoiceChatProps) {
   return (
     <VoiceProvider
-      onMessage={(message) => {
+      onMessage={() => {
         // console.log("Hume message received:", message)
       }}
       onError={(error) => {
