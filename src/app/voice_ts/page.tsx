@@ -88,8 +88,7 @@ export default function VoiceTS() {
     expression_mountRef.current = true;
     faceMountRef.current = true;
     chatSocketConnect();
-    faceConnect();
-    expressionConnect();
+    modelsConnect();
   };
   const handleDisconnect = async () => {
     disconnect();
@@ -166,10 +165,6 @@ export default function VoiceTS() {
           if (!msg.interim) {
             setTranscript((prev) => [...prev, `Robert: ${messageText}`]);
           }
-          // Log prosody scores only for user messages
-          //   if (msg.models?.prosody?.scores) {
-          //     console.log("Prosody scores:", msg.models.prosody.scores);
-          //   }
           break;
         }
         case "assistant_message": {
@@ -275,6 +270,7 @@ export default function VoiceTS() {
   const recordingLengthMs = 500;
   const streamWindowLengthMs = 5000;
   const expressionSocketRef = useRef<WebSocket | null>(null);
+  const modelsSocketRef = useRef<WebSocket | null>(null);
   const expression_recorderRef = useRef<AudioRecorder | null>(null);
   const audioBufferRef = useRef<Blob[]>([]);
   const expression_mountRef = useRef(true);
@@ -388,24 +384,9 @@ export default function VoiceTS() {
   }
 
   function expressionStopEverything() {
-    // console.log("Stopping expression everything...");
-    expression_mountRef.current = false;
-    const expressionSocket = expressionSocketRef.current;
-    if (expressionSocket) {
-      // console.log("Closing expression expressionSocket");
-      expressionSocket.close();
-      expressionSocketRef.current = null;
-    } else {
-      console.warn("Could not close expression socket, not initialized yet");
-    }
-    const recorder = expression_recorderRef.current;
-    if (recorder) {
-      // console.log("Stopping expression recorder");
-      recorder.stopRecording();
-      expression_recorderRef.current = null;
-    } else {
-      console.warn("Could not stop expression recorder, not initialized yet");
-    }
+    // Delegate to unified models stop
+    modelsStopEverything();
+    return;
   }
 
   async function expressionSendRequest() {
@@ -447,7 +428,6 @@ export default function VoiceTS() {
   const facePhotoRef = useRef<HTMLCanvasElement | null>(null);
   const faceMountRef = useRef(true);
   const faceRecorderCreated = useRef(false);
-  const faceNumReconnects = useRef(0);
   const [trackedFaces, setTrackedFaces] = useState<TrackedFace[]>([]);
   const [faceEmotions, setFaceEmotions] = useState<Emotion[]>([]);
   const [faceStatus, setFaceStatus] = useState("");
@@ -455,123 +435,11 @@ export default function VoiceTS() {
   if (faceEmotions) console.log("Face emotions:", faceEmotions);
   const face_emotions_top = extractTopThreeEmotions(faceEmotions);
 
-  function faceConnect() {
-    const faceOldSocket = faceSocketRef.current;
-    if (faceOldSocket && faceOldSocket.readyState === WebSocket.OPEN) {
-      console.log("Socket already exists, will not create");
-    } else {
-      const endpointUrl = `wss://api.hume.ai/v0/stream/models`;
-      const socketUrl = `${endpointUrl}?apikey=${apiKey}`;
-      // console.log(`Connecting to websocket... (using ${endpointUrl})`);
-      setFaceStatus(`Connecting to server...`);
-      const faceSocket = new WebSocket(socketUrl);
-      faceSocket.onopen = faceSocketOnOpen;
-      faceSocket.onmessage = faceSocketOnMessage;
-      faceSocket.onclose = faceSocketOnClose;
-      faceSocket.onerror = faceSocketOnError;
-      faceSocketRef.current = faceSocket;
-    }
-  }
-
-  async function faceSocketOnOpen() {
-    // console.log("Connected to websocket");
-    setFaceStatus("Connecting to webcam...");
-    if (faceRecorderRef.current) {
-      // console.log("Video recorder found, will use open socket");
-      await capturePhoto();
-    } else {
-      console.warn("No video recorder exists yet to use with the open socket");
-    }
-  }
-
-  async function faceSocketOnMessage(event: MessageEvent) {
-    setFaceStatus("");
-    const response = JSON.parse(event.data);
-    // console.log("Got response", response);
-    const facePredictions: FacePrediction[] = response.face?.predictions || [];
-    const warning = response.face?.warning || "";
-    const error = response.error;
-    if (error) {
-      setFaceStatus(error);
-      console.error(error);
-      faceStopEverything();
-      return;
-    }
-
-    if (facePredictions.length === 0) {
-      setFaceStatus(warning.replace(".", ""));
-      setFaceEmotions([]);
-    }
-
-    const newTrackedFaces: TrackedFace[] = [];
-    facePredictions.forEach(async (pred: FacePrediction, dataIndex: number) => {
-      newTrackedFaces.push({ boundingBox: pred.bbox });
-      if (dataIndex === 0) {
-        const newEmotions = pred.emotions;
-        setFaceEmotions(newEmotions);
-        // Update Kalman filter with face emotions
-        updateFaceEmotions(newEmotions);
-        
-        // Update HSMM with both face and voice emotions
-        const currentProsodyEmotions = predictions.length > 0 ? predictions[0]?.emotions || [] : [];
-        const kalmanResult = getCurrentResult();
-        if (kalmanResult) {
-          updateHSMMEmotions(newEmotions, currentProsodyEmotions, kalmanResult);
-        }
-      }
-    });
-    setTrackedFaces(newTrackedFaces);
-
-    await capturePhoto();
-  }
-
-  async function faceSocketOnClose() {
-    // console.log("Socket closed");
-
-    if (faceMountRef.current === true) {
-      setFaceStatus("Reconnecting");
-      // console.log("Component still mounted, will reconnect...");
-      faceConnect();
-    } else {
-      console.log("Component unmounted, will not reconnect...");
-    }
-  }
-
-  async function faceSocketOnError(event: Event) {
-    console.error("Socket failed to connect: ", event);
-    if (faceNumReconnects.current >= maxReconnects) {
-      setFaceStatus(`Failed to connect to the Hume API.
-      Please log out and verify that your API key is correct.`);
-      setErrorMessage(
-        "Failed to connect for face expression analysis. Please verify API key and retry."
-      );
-      faceStopEverything();
-    } else {
-      faceNumReconnects.current++;
-      console.warn(`Connection attempt ${faceNumReconnects.current}`);
-    }
-  }
 
   function faceStopEverything() {
-    // console.log("Stopping everything...");
-    faceMountRef.current = false;
-    const socket = faceSocketRef.current;
-    if (socket) {
-      // console.log("Closing socket");
-      socket.close();
-      faceSocketRef.current = null;
-    } else {
-      console.warn("Could not close socket, not initialized yet");
-    }
-    const recorder = faceRecorderRef.current;
-    if (recorder) {
-      // console.log("Stopping recorder");
-      recorder.stopRecording();
-      faceRecorderRef.current = null;
-      faceRecorderCreated.current = false;
-    } else {
-      console.warn("Could not stop recorder, not initialized yet");
-    }
+    // Delegate to unified models stop
+    modelsStopEverything();
+    return;
   }
 
   async function onVideoReady(videoElement: HTMLVideoElement) {
@@ -637,13 +505,172 @@ export default function VoiceTS() {
     }
   }
 
+  async function modelsConnect() {
+    const endpointUrl = `wss://api.hume.ai/v0/stream/models`;
+    const socketUrl = `${endpointUrl}?apikey=${apiKey}`;
+    setExpressionStatus(`Connecting to server...`);
+    setFaceStatus(`Connecting to server...`);
+    const socket = new WebSocket(socketUrl);
+    modelsSocketRef.current = socket;
+
+    socket.onopen = async () => {
+      setExpressionStatus("");
+      setFaceStatus("");
+      // Start audio recorder for prosody
+      expression_recorderRef.current = await AudioRecorder.create();
+      // Start prosody loop
+      (async () => {
+        while (expression_mountRef.current) {
+          const blob = await expression_recorderRef.current!.record(recordingLengthMs);
+          audioBufferRef.current.push(blob);
+          if (serverReadyRef.current) {
+            modelsSendProsodyRequest();
+          }
+        }
+      })();
+      // If face recorder already exists and socket open, start capture loop via existing logic
+      if (faceRecorderRef.current) {
+        await capturePhotoUnified();
+      }
+    };
+
+    socket.onmessage = async (event: MessageEvent) => {
+      const response = JSON.parse(event.data);
+      const error = response.error;
+      if (error) {
+        setExpressionStatus(error);
+        setFaceStatus(error);
+        // console.error(error);
+        modelsStopEverything();
+        return;
+      }
+
+      // Prosody branch
+      const newPredictions: AudioPrediction[] = response[modelName]?.predictions || [];
+      if (newPredictions.length !== 0 || response[modelName]) {
+        setPredictions(newPredictions);
+        if (newPredictions.length === 0) {
+          setExpressionStatus("No speech detected");
+        } else {
+          const prosodyEmotions = newPredictions[0]?.emotions || [];
+          updateProsodyEmotions(prosodyEmotions);
+          const currentFace = faceEmotions || [];
+          const kalman = getCurrentResult();
+          if (kalman) updateHSMMEmotions(currentFace, prosodyEmotions, kalman);
+        }
+        if (audioBufferRef.current.length > 0) {
+          modelsSendProsodyRequest();
+        } else {
+          serverReadyRef.current = true;
+        }
+      }
+
+      // Face branch
+      const facePredictions: FacePrediction[] = response.face?.predictions || [];
+      const faceWarning = response.face?.warning || "";
+      if (response.face) {
+        if (facePredictions.length === 0) {
+          setFaceStatus(faceWarning.replace(".", ""));
+          setFaceEmotions([]);
+        }
+        const newTrackedFaces: TrackedFace[] = [];
+        facePredictions.forEach(async (pred: FacePrediction, dataIndex: number) => {
+          newTrackedFaces.push({ boundingBox: pred.bbox });
+          if (dataIndex === 0) {
+            const newEmotions = pred.emotions;
+            setFaceEmotions(newEmotions);
+            updateFaceEmotions(newEmotions);
+            const currentProsody = predictions.length > 0 ? predictions[0]?.emotions || [] : [];
+            const kalman = getCurrentResult();
+            if (kalman) updateHSMMEmotions(newEmotions, currentProsody, kalman);
+          }
+        });
+        setTrackedFaces(newTrackedFaces);
+        await capturePhotoUnified();
+      }
+    };
+
+    socket.onclose = () => {
+      if (expression_mountRef.current || faceMountRef.current) {
+        setExpressionStatus("Reconnecting");
+        setFaceStatus("Reconnecting");
+        modelsConnect();
+      }
+    };
+
+    socket.onerror = (event: Event) => {
+      console.error("Models socket error:", event);
+      setExpressionStatus("Connection error");
+      setFaceStatus("Connection error");
+    };
+  }
+
+  function modelsStopEverything() {
+    expression_mountRef.current = false;
+    faceMountRef.current = false;
+    const socket = modelsSocketRef.current;
+    if (socket) {
+      socket.close();
+      modelsSocketRef.current = null;
+    }
+    const recorder = expression_recorderRef.current;
+    if (recorder) {
+      recorder.stopRecording();
+      expression_recorderRef.current = null;
+    }
+    const vrec = faceRecorderRef.current;
+    if (vrec) {
+      vrec.stopRecording();
+      faceRecorderRef.current = null;
+      faceRecorderCreated.current = false;
+    }
+  }
+
+  async function modelsSendProsodyRequest() {
+    const socket = modelsSocketRef.current;
+    if (!socket) return;
+    if (socket.readyState === WebSocket.OPEN) {
+      const combinedBlob = new Blob(audioBufferRef.current);
+      serverReadyRef.current = false;
+      audioBufferRef.current = [];
+      const encodedBlob = await blobToBase64(combinedBlob);
+      const request = JSON.stringify({
+        data: encodedBlob,
+        models: { [modelName]: {} },
+        stream_window_ms: streamWindowLengthMs,
+      });
+      socket.send(request);
+    }
+  }
+
+  async function capturePhotoUnified() {
+    const recorder = faceRecorderRef.current;
+    const socket = modelsSocketRef.current;
+    if (!recorder || !socket) return;
+    const photoBlob = await recorder.takePhoto();
+    await faceSendRequestUnified(photoBlob);
+  }
+
+  async function faceSendRequestUnified(photoBlob: Blob) {
+    const socket = modelsSocketRef.current;
+    if (!socket) return;
+    const encodedBlob = await blobToBase64(photoBlob);
+    const requestData = JSON.stringify({ data: encodedBlob, models: { face: {} } });
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(requestData);
+    } else {
+      console.error("Models socket not open");
+      socket.close();
+    }
+  }
+
   if (!apiKey || !configId) return null;
 
   return (
     <div
       className="flex flex-col min-h-screen w-full relative"
       style={{
-        // backgroundImage: "url('/background.png')",
+        backgroundImage: "url('/background.png')",
         backgroundSize: "cover",
         backgroundPosition: "center top",
         backgroundRepeat: "no-repeat",
