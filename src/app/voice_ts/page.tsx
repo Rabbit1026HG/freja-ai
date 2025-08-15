@@ -139,7 +139,6 @@ export default function VoiceTS() {
       }
       await playerRef.current.init();
       voiceRecorderRef.current = await startAudioCapture(chatSocketRef.current!);
-      // if (chatSocketRef.current) chatSocketRef.current.sendUserInput("Hello, how are you?");
       setIsConnected(true);
       setConnectionStatus("connected");
       setErrorMessage(null);
@@ -243,7 +242,6 @@ export default function VoiceTS() {
     }
   }
 
-  // console.log("Socket status:", chat_socket);
   function disconnect() {
     try {
       if (
@@ -291,7 +289,6 @@ export default function VoiceTS() {
 
     serverReadyRef.current = true;
 
-    // console.log(`Connecting to websocket... (using ${socketUrl})`);
     setExpressionStatus(`Connecting to server...`);
     expressionSocketRef.current = new WebSocket(socketUrl);
 
@@ -302,7 +299,7 @@ export default function VoiceTS() {
   }
 
   async function expressionSocketOnOpen() {
-    // console.log("Connected to Expresssion websocket");
+
     setExpressionStatus("");
 
     expression_recorderRef.current = await AudioRecorder.create();
@@ -321,10 +318,10 @@ export default function VoiceTS() {
   async function expressionSocketOnMessage(event: MessageEvent) {
     setExpressionStatus("");
     const response = JSON.parse(event.data);
-    // console.log("Got expression response", response);
+
     const newPredictions: AudioPrediction[] =
       response[modelName]?.predictions || [];
-    // const warning = response[modelName]?.warning || "";
+ 
     const error = response.error;
     if (error) {
       setExpressionStatus(error);
@@ -357,11 +354,9 @@ export default function VoiceTS() {
   }
 
   async function expressionSocketOnClose() {
-    // console.log("Expression Socket closed");
 
     if (expression_mountRef.current === true) {
       setExpressionStatus("Reconnecting");
-      // console.log("Expression component still mounted, will reconnect...");
       expressionConnect();
     } else {
       console.log("Expression component unmounted, will not reconnect...");
@@ -390,9 +385,6 @@ export default function VoiceTS() {
   }
 
   async function expressionSendRequest() {
-    // console.log(
-    //   `Will send ${audioBufferRef.current.length} recorded expression blobs to server`
-    // );
 
     const expressionSocket = expressionSocketRef.current;
 
@@ -417,7 +409,6 @@ export default function VoiceTS() {
 
       expressionSocket.send(response);
     } else {
-      // console.log("Expression Socket not open");
       expressionSocket.close();
     }
   }
@@ -791,16 +782,6 @@ export default function VoiceTS() {
             {transcript.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full text-center">
                 <div />
-                {/* <div className="bg-white/20 backdrop-blur-md rounded-xl p-6 border border-white/30">
-                    <p className="text-lg font-medium text-white mb-1">
-                    {isConnected
-                        ? "Start speaking with Freja..."
-                        : "Ready to connect"}
-                    </p>
-                    <p className="text-white/70 text-sm">
-                    Your conversation will appear here
-                    </p>
-                </div> */}
               </div>
             ) : (
               transcript.map((message, index) => {

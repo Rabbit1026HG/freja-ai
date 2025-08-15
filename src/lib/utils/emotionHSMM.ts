@@ -2,19 +2,22 @@ import { EmotionData, KalmanEmotionResult } from './emotionKalmanFilter';
 
 // HSMM State and Configuration
 export interface HSMMConfig {
-  maxDuration: number; // D_max
-  lookAhead: number; // K
-  beamThreshold: number; // M
-  temperature: number; // For softmax
+  maxDuration: number; // D_max (15-30 frames)
+  lookAhead: number; // K (2-5 frames for fixed-lag smoothing)
+  beamThreshold: number; // M (beam pruning threshold)
+  temperature: number; // For softmax calibration
   emotionStates: string[]; // S states (emotion macro-states)
+  emissionType: 'categorical' | 'gaussian'; // Emission model type
+  durationType: 'poisson' | 'negative_binomial'; // Duration model type
 }
 
 export interface HSMMState {
   state: number; // Current state index
-  stateProbability: number; // Confidence in current state
+  stateProbability: number; // Confidence in current state (calibrated)
   duration: number; // How long we've been in this state
-  covarianceTrace: number; // Uncertainty measure
+  covarianceTrace: number; // Uncertainty measure from Kalman
   timestamp: number;
+  latent?: { V: number; A: number; D: number }; // VAD space (if using Gaussian emissions)
 }
 
 export interface HSMMResult {
@@ -25,18 +28,23 @@ export interface HSMMResult {
   emissionModels: EmissionModel[];
 }
 
-// Duration model (Poisson)
+// Duration model (Poisson or Negative Binomial)
 export interface DurationModel {
   state: number;
-  lambda: number; // Poisson parameter
-  type: 'poisson';
+  lambda?: number; // Poisson parameter λ_s
+  k?: number; // Negative Binomial k_s
+  p?: number; // Negative Binomial p_s
+  type: 'poisson' | 'negative_binomial';
 }
 
-// Emission model (Categorical over emotions)
+// Emission model (Categorical or Gaussian)
 export interface EmissionModel {
   state: number;
-  probabilities: Record<string, number>; // emotion -> probability
-  type: 'categorical';
+  probabilities?: Record<string, number>; // emotion -> probability (categorical)
+  temperature?: number; // Temperature scaling for categorical
+  mu?: number[]; // Gaussian mean μ_s (VAD space)
+  sigma?: number[][]; // Gaussian covariance Σ_s (VAD space)
+  type: 'categorical' | 'gaussian';
 }
 
 // Fusion weights for face/voice modalities
@@ -51,11 +59,11 @@ export class EmotionHSMM {
   private durationModels: DurationModel[];
   private emissionModels: EmissionModel[];
   
-  // Buffers for streaming inference
-  private frameBuffer: KalmanEmotionResult[] = [];
-  private alphaBuffer: number[][] = []; // Forward messages
+  // Buffers for streaming inference (as per pseudocode)
+  private alphaBuffer: number[][] = []; // Forward messages α_t(s)
   private backpointers: number[][] = []; // For Viterbi path
-  private segmentLikelihoodCache: Map<string, number> = new Map(); // L(i,j,s)
+  private seglogBuffer: number[][][] = []; // Segment log-likelihoods L(i,j,s) [t][s][d]
+  private logEmissionBuffer: number[][] = []; // log p(y_t | s)
   
   // Current state tracking
   private currentState: HSMMState;
@@ -65,12 +73,16 @@ export class EmotionHSMM {
   private faceQuality: number = 0;
   private voiceQuality: number = 0;
   private fusionWeights: FusionWeights = { faceWeight: 0.5, voiceWeight: 0.5 };
+  
+  // Precomputed duration log-probabilities
+  private logDurationCache: number[][] = []; // log p(d | s)
 
   constructor(config: HSMMConfig) {
     this.config = config;
     this.transitionMatrix = this.initializeTransitionMatrix();
     this.durationModels = this.initializeDurationModels();
     this.emissionModels = this.initializeEmissionModels();
+    this.precomputeDurationLogProbs();
     
     this.currentState = {
       state: 0,
@@ -102,32 +114,90 @@ export class EmotionHSMM {
   }
 
   /**
-   * Initialize duration models (Poisson)
+   * Initialize duration models (Poisson or Negative Binomial)
    */
   private initializeDurationModels(): DurationModel[] {
-    return this.config.emotionStates.map((_, stateIndex) => ({
-      state: stateIndex,
-      lambda: 5.0, // Average duration of 5 frames
-      type: 'poisson'
-    }));
+    return this.config.emotionStates.map((_, stateIndex) => {
+      if (this.config.durationType === 'poisson') {
+        return {
+          state: stateIndex,
+          lambda: 5.0, // Average duration of 5 frames
+          type: 'poisson'
+        };
+      } else {
+        return {
+          state: stateIndex,
+          k: 3.0, // Negative Binomial parameters
+          p: 0.6,
+          type: 'negative_binomial'
+        };
+      }
+    });
   }
 
   /**
-   * Initialize emission models (Categorical)
+   * Initialize emission models (Categorical or Gaussian)
    */
   private initializeEmissionModels(): EmissionModel[] {
-    return this.config.emotionStates.map((emotionState, stateIndex) => ({
-      state: stateIndex,
-      probabilities: {
-        [emotionState]: 0.8, // High probability for matching emotion
-        ...Object.fromEntries(
-          this.config.emotionStates
-            .filter(e => e !== emotionState)
-            .map(e => [e, 0.2 / (this.config.emotionStates.length - 1)])
-        )
-      },
-      type: 'categorical'
-    }));
+    return this.config.emotionStates.map((emotionState, stateIndex) => {
+      if (this.config.emissionType === 'categorical') {
+        return {
+          state: stateIndex,
+          probabilities: {
+            [emotionState]: 0.8, // High probability for matching emotion
+            ...Object.fromEntries(
+              this.config.emotionStates
+                .filter(e => e !== emotionState)
+                .map(e => [e, 0.2 / (this.config.emotionStates.length - 1)])
+            )
+          },
+          temperature: 1.0,
+          type: 'categorical'
+        };
+      } else {
+        return {
+          state: stateIndex,
+          mu: [0, 0, 0], // VAD space mean
+          sigma: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], // Identity covariance
+          type: 'gaussian'
+        };
+      }
+    });
+  }
+
+  /**
+   * Precompute duration log-probabilities for all states and durations
+   */
+  private precomputeDurationLogProbs(): void {
+    const S = this.config.emotionStates.length;
+    this.logDurationCache = Array(S).fill(0).map(() => Array(this.config.maxDuration + 1).fill(0) as number[]);
+    
+    for (let s = 0; s < S; s++) {
+      const durationModel = this.durationModels[s];
+      
+      for (let d = 1; d <= this.config.maxDuration; d++) {
+        if (durationModel.type === 'poisson' && durationModel.lambda) {
+          // Poisson log-likelihood: log(λ^d * e^(-λ) / d!)
+          const lambda = durationModel.lambda;
+          const logFactorial = this.logFactorial(d);
+          this.logDurationCache[s][d] = d * Math.log(lambda) - lambda - logFactorial;
+        } else if (durationModel.type === 'negative_binomial' && durationModel.k && durationModel.p) {
+          // Negative Binomial log-likelihood
+          const k = durationModel.k;
+          const p = durationModel.p;
+          const logFactorial = this.logFactorial(d + k - 1) - this.logFactorial(k - 1) - this.logFactorial(d);
+          this.logDurationCache[s][d] = logFactorial + k * Math.log(p) + d * Math.log(1 - p);
+        }
+      }
+    }
+  }
+
+  /**
+   * Compute log factorial using Stirling's approximation
+   */
+  private logFactorial(n: number): number {
+    if (n <= 1) return 0;
+    return n * Math.log(n) - n + 0.5 * Math.log(2 * Math.PI * n);
   }
 
   /**
@@ -187,75 +257,89 @@ export class EmotionHSMM {
   }
 
   /**
-   * Compute emission log-likelihood for a state given fused emotions
+   * Compute emission log-likelihood for categorical model
    */
-  private computeEmissionLogLikelihood(state: number, fusedEmotions: EmotionData[]): number {
+  private computeCategoricalEmissionLogLikelihood(state: number, fusedEmotions: EmotionData[]): number {
     const emissionModel = this.emissionModels[state];
-    if (emissionModel.type !== 'categorical') return -Infinity;
+    if (emissionModel.type !== 'categorical' || !emissionModel.probabilities) return -Infinity;
     
     let logLikelihood = 0;
+    const temperature = emissionModel.temperature || 1.0;
+    
     fusedEmotions.forEach(emotion => {
-      const stateProb = emissionModel.probabilities[emotion.name] || 0.01; // Small probability for unseen emotions
-      logLikelihood += emotion.score * Math.log(stateProb + 1e-10); // Add small epsilon for numerical stability
+      const stateProb = emissionModel.probabilities![emotion.name] || 0.01;
+      // Temperature scaling: p^(1/T)
+      const scaledProb = Math.pow(stateProb, 1 / temperature);
+      logLikelihood += emotion.score * Math.log(scaledProb + 1e-10);
     });
     
     return logLikelihood;
   }
 
   /**
-   * Compute duration log-likelihood (Poisson)
+   * Compute emission log-likelihood for Gaussian model (VAD space)
    */
-  private computeDurationLogLikelihood(state: number, duration: number): number {
-    const durationModel = this.durationModels[state];
-    if (durationModel.type !== 'poisson') return -Infinity;
+  private computeGaussianEmissionLogLikelihood(state: number, vadVector: number[]): number {
+    const emissionModel = this.emissionModels[state];
+    if (emissionModel.type !== 'gaussian' || !emissionModel.mu || !emissionModel.sigma) return -Infinity;
     
-    // Poisson log-likelihood: log(λ^d * e^(-λ) / d!)
-    const lambda = durationModel.lambda;
-    const logFactorial = this.logFactorial(duration);
-    return duration * Math.log(lambda) - lambda - logFactorial;
-  }
-
-  /**
-   * Compute log factorial using Stirling's approximation
-   */
-  private logFactorial(n: number): number {
-    if (n <= 1) return 0;
-    return n * Math.log(n) - n + 0.5 * Math.log(2 * Math.PI * n);
-  }
-
-  /**
-   * Update segment likelihood cache
-   */
-  private updateSegmentLikelihoodCache(t: number, fusedEmotions: EmotionData[]): void {
-    const cacheKey = `${t}`;
-    const logLikelihoods: number[] = [];
+    const mu = emissionModel.mu;
+    const sigma = emissionModel.sigma;
     
-    // Compute emission log-likelihoods for all states
-    for (let s = 0; s < this.config.emotionStates.length; s++) {
-      const emissionLL = this.computeEmissionLogLikelihood(s, fusedEmotions);
-      logLikelihoods.push(emissionLL);
+    // Compute Mahalanobis distance: (x-μ)ᵀΣ⁻¹(x-μ)
+    const diff = vadVector.map((x, i) => x - mu[i]);
+    
+    // For simplicity, assume diagonal covariance (can be extended to full covariance)
+    let mahalanobis = 0;
+    for (let i = 0; i < 3; i++) {
+      mahalanobis += (diff[i] * diff[i]) / sigma[i][i];
     }
     
-    // Store in cache
-    this.segmentLikelihoodCache.set(cacheKey, Math.max(...logLikelihoods));
+    // Log-likelihood: -0.5 * (log|Σ| + Mahalanobis + d*log(2π))
+    const logDet = Math.log(sigma[0][0] * sigma[1][1] * sigma[2][2]);
+    return -0.5 * (logDet + mahalanobis + 3 * Math.log(2 * Math.PI));
   }
 
   /**
-   * Compute segment log-likelihood L(i,j,s)
+   * Update emission log-likelihoods for current frame
    */
-  private computeSegmentLogLikelihood(i: number, j: number, state: number): number {
-    let segmentLL = 0;
+  private updateEmissionLogLikelihoods(t: number, fusedEmotions: EmotionData[], kalmanResult: KalmanEmotionResult): void {
+    const S = this.config.emotionStates.length;
     
-    // Sum log-likelihoods from i to j
-    for (let t = i; t <= j; t++) {
-      const cacheKey = `${t}`;
-      const cachedLL = this.segmentLikelihoodCache.get(cacheKey);
-      if (cachedLL !== undefined) {
-        segmentLL += cachedLL;
+    if (!this.logEmissionBuffer[t]) {
+      this.logEmissionBuffer[t] = Array(S).fill(-Infinity);
+    }
+    
+    for (let s = 0; s < S; s++) {
+      if (this.config.emissionType === 'categorical') {
+        this.logEmissionBuffer[t][s] = this.computeCategoricalEmissionLogLikelihood(s, fusedEmotions);
+      } else {
+        // Extract VAD vector from Kalman result (placeholder - you'd need to implement this)
+        const vadVector = [0, 0, 0]; // Placeholder VAD values
+        this.logEmissionBuffer[t][s] = this.computeGaussianEmissionLogLikelihood(s, vadVector);
       }
     }
+  }
+
+  /**
+   * Update segment log-likelihood cache (cumulative sums)
+   */
+  private updateSegmentLogLikelihoods(t: number): void {
+    const S = this.config.emotionStates.length;
     
-    return segmentLL;
+    if (!this.seglogBuffer[t]) {
+      this.seglogBuffer[t] = Array(S).fill(0).map(() => Array(this.config.maxDuration + 1).fill(0) as number[]);
+    }
+    
+    for (let s = 0; s < S; s++) {
+      let cumulativeSum = 0;
+      for (let d = 1; d <= this.config.maxDuration; d++) {
+        if (t - d + 1 >= 0 && this.logEmissionBuffer[t - d + 1]) {
+          cumulativeSum += this.logEmissionBuffer[t - d + 1][s];
+        }
+        this.seglogBuffer[t][s][d] = cumulativeSum;
+      }
+    }
   }
 
   /**
@@ -272,7 +356,7 @@ export class EmotionHSMM {
   }
 
   /**
-   * Forward recursion for HSMM
+   * Forward recursion for HSMM (as per pseudocode)
    */
   private forwardRecursion(t: number): number[] {
     const S = this.config.emotionStates.length;
@@ -280,19 +364,19 @@ export class EmotionHSMM {
     
     // For each possible current state
     for (let s = 0; s < S; s++) {
-      const durations: number[] = [];
+      const scores: number[] = [];
       
       // Consider all possible durations
       for (let d = 1; d <= Math.min(this.config.maxDuration, t + 1); d++) {
         if (t - d + 1 < 0) continue;
         
         // Duration log-likelihood
-        const durationLL = this.computeDurationLogLikelihood(s, d);
+        const durationLL = this.logDurationCache[s][d];
         
         // Segment log-likelihood
-        const segmentLL = this.computeSegmentLogLikelihood(t - d + 1, t, s);
+        const segmentLL = this.seglogBuffer[t]?.[s]?.[d] || -Infinity;
         
-        // Previous state contributions
+        // Previous state contributions (no self-transitions)
         const prevStates: number[] = [];
         for (let sPrev = 0; sPrev < S; sPrev++) {
           if (sPrev === s) continue; // No self-transitions
@@ -306,18 +390,18 @@ export class EmotionHSMM {
         const prevStateLL = this.logSumExp(prevStates);
         const totalLL = durationLL + segmentLL + prevStateLL;
         
-        durations.push(totalLL);
+        scores.push(totalLL);
       }
       
       // Combine all duration hypotheses
-      alpha[s] = this.logSumExp(durations);
+      alpha[s] = this.logSumExp(scores);
     }
     
     return alpha;
   }
 
   /**
-   * Update HSMM with new Kalman filter results
+   * Update HSMM with new Kalman filter results (streaming inference)
    */
   update(faceEmotions: EmotionData[], voiceEmotions: EmotionData[], kalmanResult: KalmanEmotionResult): HSMMResult {
     const timestamp = Date.now();
@@ -325,29 +409,19 @@ export class EmotionHSMM {
     // Fuse emotions from both modalities
     const fusedEmotions = this.fuseEmotions(faceEmotions, voiceEmotions);
     
-    // Add to frame buffer
-    this.frameBuffer.push(kalmanResult);
+    const t = this.alphaBuffer.length;
     
-    // Keep only recent frames
-    if (this.frameBuffer.length > this.config.maxDuration + this.config.lookAhead) {
-      this.frameBuffer.shift();
-    }
+    // 1. Update emission log-likelihoods
+    this.updateEmissionLogLikelihoods(t, fusedEmotions, kalmanResult);
     
-    const t = this.frameBuffer.length - 1;
+    // 2. Update segment log-likelihood cache
+    this.updateSegmentLogLikelihoods(t);
     
-    // Update segment likelihood cache
-    this.updateSegmentLikelihoodCache(t, fusedEmotions);
-    
-    // Forward recursion
+    // 3. Forward recursion
     const alpha = this.forwardRecursion(t);
     this.alphaBuffer.push(alpha);
     
-    // Keep only recent alpha messages
-    if (this.alphaBuffer.length > this.config.maxDuration + this.config.lookAhead) {
-      this.alphaBuffer.shift();
-    }
-    
-    // Output state after look-ahead
+    // 4. Output state after look-ahead (fixed-lag smoothing)
     if (t >= this.config.lookAhead) {
       const decisionTime = t - this.config.lookAhead;
       const decisionAlpha = this.alphaBuffer[decisionTime];
@@ -383,6 +457,13 @@ export class EmotionHSMM {
           this.stateHistory.shift();
         }
       }
+    }
+    
+    // Keep buffer size manageable
+    if (this.alphaBuffer.length > this.config.maxDuration + this.config.lookAhead) {
+      this.alphaBuffer.shift();
+      this.seglogBuffer.shift();
+      this.logEmissionBuffer.shift();
     }
     
     return {
@@ -428,10 +509,10 @@ export class EmotionHSMM {
    * Reset HSMM state
    */
   reset(): void {
-    this.frameBuffer = [];
     this.alphaBuffer = [];
     this.backpointers = [];
-    this.segmentLikelihoodCache.clear();
+    this.seglogBuffer = [];
+    this.logEmissionBuffer = [];
     this.stateHistory = [];
     
     this.currentState = {
