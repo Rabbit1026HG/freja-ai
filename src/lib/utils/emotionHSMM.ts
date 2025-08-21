@@ -84,8 +84,10 @@ export class EmotionHSMM {
     this.emissionModels = this.initializeEmissionModels();
     this.precomputeDurationLogProbs();
     
+    // Start with a neutral state (Calmness is a good neutral starting point)
+    const neutralStateIndex = this.config.emotionStates.findIndex(e => e === 'Calmness');
     this.currentState = {
-      state: 0,
+      state: neutralStateIndex >= 0 ? neutralStateIndex : 0,
       stateProbability: 1.0,
       duration: 0,
       covarianceTrace: 0,
@@ -141,16 +143,45 @@ export class EmotionHSMM {
   private initializeEmissionModels(): EmissionModel[] {
     return this.config.emotionStates.map((emotionState, stateIndex) => {
       if (this.config.emissionType === 'categorical') {
+        // Create a more sophisticated probability distribution
+        const probabilities: Record<string, number> = {};
+        
+        // Primary emotion gets highest probability
+        probabilities[emotionState] = 0.6;
+        
+        // Related emotions get medium probability
+        const relatedEmotions = this.getRelatedEmotions(emotionState);
+        if (relatedEmotions.length > 0) {
+          const relatedProb = 0.3 / relatedEmotions.length;
+          relatedEmotions.forEach(emotion => {
+            if (this.config.emotionStates.includes(emotion)) {
+              probabilities[emotion] = relatedProb;
+            }
+          });
+        }
+        
+        // All other emotions get low probability
+        const remainingEmotions = this.config.emotionStates.filter(e => 
+          e !== emotionState && !relatedEmotions.includes(e)
+        );
+        if (remainingEmotions.length > 0) {
+          const remainingProb = 0.1 / remainingEmotions.length;
+          remainingEmotions.forEach(emotion => {
+            probabilities[emotion] = remainingProb;
+          });
+        }
+        
+        // Ensure probabilities sum to 1
+        const totalProb = Object.values(probabilities).reduce((sum, p) => sum + p, 0);
+        if (totalProb > 0) {
+          Object.keys(probabilities).forEach(emotion => {
+            probabilities[emotion] /= totalProb;
+          });
+        }
+        
         return {
           state: stateIndex,
-          probabilities: {
-            [emotionState]: 0.8, // High probability for matching emotion
-            ...Object.fromEntries(
-              this.config.emotionStates
-                .filter(e => e !== emotionState)
-                .map(e => [e, 0.2 / (this.config.emotionStates.length - 1)])
-            )
-          },
+          probabilities,
           temperature: 1.0,
           type: 'categorical'
         };
@@ -163,6 +194,61 @@ export class EmotionHSMM {
         };
       }
     });
+  }
+
+  /**
+   * Get related emotions for semantic grouping
+   */
+  private getRelatedEmotions(emotion: string): string[] {
+    const emotionGroups: Record<string, string[]> = {
+      'Joy': ['Amusement', 'Excitement', 'Ecstasy', 'Triumph', 'Satisfaction', 'Contentment'],
+      'Sadness': ['Distress', 'Pain', 'Empathic Pain', 'Disappointment', 'Nostalgia'],
+      'Anger': ['Contempt', 'Disgust'],
+      'Fear': ['Anxiety', 'Horror', 'Doubt'],
+      'Surprise (positive)': ['Awe', 'Interest', 'Realization'],
+      'Surprise (negative)': ['Confusion', 'Embarrassment', 'Awkwardness'],
+      'Love': ['Adoration', 'Romance', 'Empathic Pain', 'Sympathy'],
+      'Calmness': ['Concentration', 'Contemplation', 'Relief'],
+      'Pride': ['Admiration', 'Determination'],
+      'Shame': ['Guilt', 'Embarrassment'],
+      'Desire': ['Craving', 'Interest'],
+      'Boredom': ['Tiredness'],
+      'Admiration': ['Aesthetic Appreciation', 'Awe'],
+      'Envy': ['Disappointment'],
+      'Relief': ['Calmness', 'Satisfaction'],
+      'Confusion': ['Doubt', 'Awkwardness'],
+      'Excitement': ['Interest', 'Joy'],
+      'Disgust': ['Contempt', 'Horror'],
+      'Interest': ['Concentration'],
+      'Pain': ['Distress', 'Empathic Pain'],
+      'Satisfaction': ['Contentment', 'Relief'],
+      'Triumph': ['Pride', 'Joy'],
+      'Anxiety': ['Fear', 'Doubt'],
+      'Embarrassment': ['Shame', 'Awkwardness'],
+      'Realization': ['Interest', 'Surprise (positive)'],
+      'Determination': ['Pride', 'Concentration'],
+      'Nostalgia': ['Sadness', 'Love'],
+      'Romance': ['Love', 'Desire'],
+      'Awe': ['Admiration', 'Surprise (positive)'],
+      'Guilt': ['Shame', 'Pain'],
+      'Horror': ['Fear', 'Disgust'],
+      'Ecstasy': ['Joy', 'Excitement'],
+      'Disappointment': ['Sadness', 'Anger'],
+      'Craving': ['Desire', 'Pain'],
+      'Doubt': ['Confusion', 'Anxiety'],
+      'Awkwardness': ['Embarrassment', 'Confusion'],
+      'Concentration': ['Interest', 'Calmness'],
+      'Contemplation': ['Concentration', 'Calmness'],
+      'Empathic Pain': ['Pain', 'Sympathy'],
+      'Entrancement': ['Interest', 'Awe'],
+      'Tiredness': ['Boredom', 'Calmness'],
+      'Aesthetic Appreciation': ['Admiration', 'Joy'],
+      'Sympathy': ['Empathic Pain', 'Love'],
+      'Contentment': ['Satisfaction', 'Calmness'],
+      'Distress': ['Pain', 'Anxiety']
+    };
+    
+    return emotionGroups[emotion] || [];
   }
 
   /**
@@ -427,27 +513,41 @@ export class EmotionHSMM {
       const decisionAlpha = this.alphaBuffer[decisionTime];
       
       if (decisionAlpha) {
-        // Find MAP state
-        const mapState = decisionAlpha.indexOf(Math.max(...decisionAlpha));
+        // Find MAP state with safety checks
+        const maxAlpha = Math.max(...decisionAlpha);
         
-        // Compute state probability with temperature scaling
-        const scaledAlpha = decisionAlpha.map(a => a / this.config.temperature);
-        const maxScaled = Math.max(...scaledAlpha);
-        const expAlpha = scaledAlpha.map(a => Math.exp(a - maxScaled));
-        const sumExp = expAlpha.reduce((sum, exp) => sum + exp, 0);
-        const stateProbability = expAlpha[mapState] / sumExp;
-        
-        // Compute covariance trace (uncertainty measure)
-        const covarianceTrace = this.computeCovarianceTrace(decisionAlpha);
-        
-        // Update current state
-        this.currentState = {
-          state: mapState,
-          stateProbability,
-          duration: this.currentState.state === mapState ? this.currentState.duration + 1 : 1,
-          covarianceTrace,
-          timestamp
-        };
+        // If all alphas are -Infinity, use uniform distribution
+        if (maxAlpha === -Infinity) {
+          const uniformState = Math.floor(Math.random() * this.config.emotionStates.length);
+          this.currentState = {
+            state: uniformState,
+            stateProbability: 1.0 / this.config.emotionStates.length,
+            duration: this.currentState.state === uniformState ? this.currentState.duration + 1 : 1,
+            covarianceTrace: 1.0,
+            timestamp
+          };
+        } else {
+          const mapState = decisionAlpha.indexOf(maxAlpha);
+          
+          // Compute state probability with temperature scaling
+          const scaledAlpha = decisionAlpha.map(a => a / this.config.temperature);
+          const maxScaled = Math.max(...scaledAlpha);
+          const expAlpha = scaledAlpha.map(a => Math.exp(a - maxScaled));
+          const sumExp = expAlpha.reduce((sum, exp) => sum + exp, 0);
+                    const stateProbability = sumExp > 0 ? expAlpha[mapState] / sumExp : 1.0 / this.config.emotionStates.length;
+          
+          // Compute covariance trace (uncertainty measure)
+          const covarianceTrace = this.computeCovarianceTrace(decisionAlpha);
+          
+          // Update current state
+          this.currentState = {
+            state: mapState,
+            stateProbability,
+            duration: this.currentState.state === mapState ? this.currentState.duration + 1 : 1,
+            covarianceTrace,
+            timestamp
+          };
+        }
         
         // Add to history
         this.stateHistory.push({ ...this.currentState });
@@ -515,8 +615,10 @@ export class EmotionHSMM {
     this.logEmissionBuffer = [];
     this.stateHistory = [];
     
+    // Start with a neutral state (Calmness is a good neutral starting point)
+    const neutralStateIndex = this.config.emotionStates.findIndex(e => e === 'Calmness');
     this.currentState = {
-      state: 0,
+      state: neutralStateIndex >= 0 ? neutralStateIndex : 0,
       stateProbability: 1.0,
       duration: 0,
       covarianceTrace: 0,
