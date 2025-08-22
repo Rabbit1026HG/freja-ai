@@ -7,7 +7,6 @@ interface FusionEmotionDisplayProps {
 }
 
 export function FusionEmotionDisplay({ result, className = "" }: FusionEmotionDisplayProps) {
-  console.log('Fusion result',result);
   if (!result) {
     return (
       <div className={`bg-gray-800 text-white p-4 rounded-lg ${className}`}>

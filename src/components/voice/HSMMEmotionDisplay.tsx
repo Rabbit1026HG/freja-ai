@@ -12,7 +12,6 @@ export const HSMMEmotionDisplay: React.FC<HSMMEmotionDisplayProps> = ({
   fusionWeights,
   className = ""
 }) => {
-  console.log('HSMM result',result);
   if (!result) {
     return (
       <div className={`bg-gray-800 text-white p-4 rounded-lg ${className}`}>

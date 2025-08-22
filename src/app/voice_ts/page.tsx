@@ -205,6 +205,11 @@ export default function VoiceTS() {
           );
           setErrorMessage(`Voice service error: ${msg.message ?? "Unknown error"}`);
           break;
+
+        case "assistant_prosody":
+          console.log("Assistant prosody",msg);
+          break;
+
         case "assistant_end":
           break;
 
@@ -697,7 +702,7 @@ export default function VoiceTS() {
     <div
       className="flex flex-col min-h-screen w-full relative"
       style={{
-        // backgroundImage: "url('/background.png')",
+        backgroundImage: "url('/background.png')",
         backgroundSize: "cover",
         backgroundPosition: "center top",
         backgroundRepeat: "no-repeat",

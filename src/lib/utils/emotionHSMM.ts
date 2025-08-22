@@ -518,7 +518,7 @@ export class EmotionHSMM {
         
         // If all alphas are -Infinity, use uniform distribution
         if (maxAlpha === -Infinity) {
-          const uniformState = Math.floor(Math.random() * this.config.emotionStates.length);
+          const uniformState = 9;
           this.currentState = {
             state: uniformState,
             stateProbability: 1.0 / this.config.emotionStates.length,
