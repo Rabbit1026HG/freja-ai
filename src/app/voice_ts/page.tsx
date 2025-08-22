@@ -344,23 +344,28 @@ export default function VoiceTS() {
     setPredictions(newPredictions);
     if (newPredictions.length == 0) {
       setExpressionStatus("No speech detected");
-            } else {
-          // Update Kalman filter with prosody emotions
-          const prosodyEmotions = newPredictions[0]?.emotions || [];
-          updateProsodyEmotions(prosodyEmotions);
-          
-          // Update HSMM with both face and voice emotions
-          const currentFaceEmotions = faceEmotions || [];
-          const kalmanResult = getCurrentResult();
-          if (kalmanResult) {
-            updateHSMMEmotions(currentFaceEmotions, prosodyEmotions, kalmanResult);
-          }
-          
-          // Update Phase-1 Fusion Engine
-          if (fusionInitialized) {
-            updateFusionEmotions(currentFaceEmotions, prosodyEmotions);
-          }
-        }
+      // Update fusion with empty prosody emotions when no speech detected
+      const currentFaceEmotions = faceEmotions || [];
+      if (fusionInitialized) {
+        updateFusionEmotions(currentFaceEmotions, []);
+      }
+    } else {
+      // Update Kalman filter with prosody emotions
+      const prosodyEmotions = newPredictions[0]?.emotions || [];
+      updateProsodyEmotions(prosodyEmotions);
+      
+      // Update HSMM with both face and voice emotions
+      const currentFaceEmotions = faceEmotions || [];
+      const kalmanResult = getCurrentResult();
+      if (kalmanResult) {
+        updateHSMMEmotions(currentFaceEmotions, prosodyEmotions, kalmanResult);
+      }
+      
+      // Update Phase-1 Fusion Engine
+      if (fusionInitialized) {
+        updateFusionEmotions(currentFaceEmotions, prosodyEmotions);
+      }
+    }
 
     if (audioBufferRef.current.length > 0) {
       expressionSendRequest();
@@ -558,12 +563,22 @@ export default function VoiceTS() {
         setPredictions(newPredictions);
         if (newPredictions.length === 0) {
           setExpressionStatus("No speech detected");
+          // Update fusion with empty prosody emotions when no speech detected
+          const currentFace = faceEmotions || [];
+          if (fusionInitialized) {
+            updateFusionEmotions(currentFace, []);
+          }
         } else {
           const prosodyEmotions = newPredictions[0]?.emotions || [];
           updateProsodyEmotions(prosodyEmotions);
           const currentFace = faceEmotions || [];
           const kalman = getCurrentResult();
           if (kalman) updateHSMMEmotions(currentFace, prosodyEmotions, kalman);
+          
+          // Update Phase-1 Fusion Engine with voice activity
+          if (fusionInitialized) {
+            updateFusionEmotions(currentFace, prosodyEmotions);
+          }
         }
         if (audioBufferRef.current.length > 0) {
           modelsSendProsodyRequest();
@@ -788,6 +803,14 @@ export default function VoiceTS() {
                   }`}
                 ></div>
               </div>
+            </div>
+            
+            {/* VAD Status */}
+            <div className="flex items-center space-x-2 bg-white/10 backdrop-blur-sm rounded-lg px-2 py-1 border border-white/20">
+              <div className={`w-2 h-2 rounded-full ${predictions.length > 0 ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`}></div>
+              <span className="text-xs text-white/80">
+                {predictions.length > 0 ? 'Voice Active' : 'Voice Inactive'}
+              </span>
             </div>
           </div>
         </div>

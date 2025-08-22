@@ -245,20 +245,56 @@ export class HSMMFilter {
     // Phase-1: Use only categorical emissions (alphaGaussian=0.0)
     const probs = new Array(this.states.length).fill(0);
     
-    // Simple fusion: average of face and prosody scores for each emotion
-    for (let i = 0; i < this.states.length; i++) {
+    // Detect voice activity
+    const voiceActivity = this.detectVoiceActivity(prosodyScores);
+    const hasVoiceActivity = voiceActivity > 0.1; // Voice activity threshold
+    
+    // Handle potential mismatch between scores length and states length
+    const maxLength = Math.min(this.states.length, Math.max(faceScores.length, prosodyScores.length));
+    
+    for (let i = 0; i < maxLength; i++) {
       const faceScore = faceScores[i] || 0;
       const prosodyScore = prosodyScores[i] || 0;
-      probs[i] = (faceScore + prosodyScore) / 2;
+      
+      if (hasVoiceActivity) {
+        // When voice activity is present, use weighted fusion
+        probs[i] = (faceScore * 0.6 + prosodyScore * 0.4);
+      } else {
+        // When no voice activity, rely heavily on face
+        probs[i] = faceScore * 0.9;
+      }
     }
     
     // Normalize
     const sum = probs.reduce((s, p) => s + p, 0);
     if (sum > 0) {
       probs.forEach((_, i) => probs[i] /= sum);
+    } else {
+      // If no activity detected, default to neutral state
+      const neutralIndex = this.states.findIndex(state => 
+        state.toLowerCase().includes('calm') || 
+        state.toLowerCase().includes('neutral')
+      );
+      if (neutralIndex >= 0) {
+        probs[neutralIndex] = 1.0;
+      } else {
+        probs[0] = 1.0; // Fallback to first state
+      }
     }
     
     return probs;
+  }
+
+  private detectVoiceActivity(prosodyScores: number[]): number {
+    if (prosodyScores.length === 0) {
+      return 0;
+    }
+    
+    // Calculate total voice activity based on emotion intensity
+    const totalActivity = prosodyScores.reduce((sum, score) => sum + score, 0);
+    
+    // Normalize by number of emotions
+    return totalActivity / prosodyScores.length;
   }
 
   private updateForwardAlgorithm(emissionProbs: number[]): void {
@@ -277,10 +313,14 @@ export class HSMMFilter {
     for (let s = 0; s < S; s++) {
       let sum = 0;
       for (let prevS = 0; prevS < S; prevS++) {
-        const transitionProb = Math.exp(this.transitionLog[prevS][s]);
+        // Safety check for transition matrix bounds
+        const transitionLog = this.transitionLog[prevS] && this.transitionLog[prevS][s] !== undefined 
+          ? this.transitionLog[prevS][s] 
+          : -2.3; // Default transition probability
+        const transitionProb = Math.exp(transitionLog);
         sum += prevAlpha[prevS] * transitionProb;
       }
-      newAlpha[s] = sum * emissionProbs[s];
+      newAlpha[s] = sum * (emissionProbs[s] || 0);
     }
     
     // Normalize
@@ -368,6 +408,8 @@ export class EmotionFusionEngine {
   private faceQuality: number = 0;
   private voiceQuality: number = 0;
   private fusionWeights: { faceWeight: number; voiceWeight: number } = { faceWeight: 0.5, voiceWeight: 0.5 };
+  private lastVoiceActivity: number = 0;
+  private voiceActivityThreshold: number = 0.1; // Minimum voice activity threshold
 
   constructor(config: FusionEngineConfig) {
     this.kalman = config.kalman;
@@ -395,12 +437,16 @@ export class EmotionFusionEngine {
     this.faceQuality = faceTopK.reduce((sum, item) => sum + item.quality, 0) / faceTopK.length;
     this.voiceQuality = prosodyTopK.reduce((sum, item) => sum + item.quality, 0) / prosodyTopK.length;
     
-    // Update fusion weights based on quality
-    const totalQuality = this.faceQuality + this.voiceQuality;
-    if (totalQuality > 0) {
-      this.fusionWeights.faceWeight = this.faceQuality / totalQuality;
-      this.fusionWeights.voiceWeight = this.voiceQuality / totalQuality;
+    // Detect voice activity
+    const voiceActivity = this.detectVoiceActivity(prosodyEmotions);
+    const hasVoiceActivity = voiceActivity > this.voiceActivityThreshold;
+    
+    if (hasVoiceActivity) {
+      this.lastVoiceActivity = timestamp;
     }
+    
+    // Update fusion weights based on quality and voice activity
+    this.updateFusionWeights(hasVoiceActivity);
     
     // Project to VAD space (returns [0,0,0] in Phase-1)
     const vadMeasurement = this.projector.project(faceScores, prosodyScores);
@@ -409,11 +455,12 @@ export class EmotionFusionEngine {
     const kalmanResult = this.kalman.update(vadMeasurement);
     const kalmanState = this.kalman.getState();
     
-    // Update HSMM filter
+    // Update HSMM filter with safety checks for state mismatch
     const hsmmResult = this.hsmm.update(faceScores, prosodyScores, kalmanResult);
     
-    // Get current emotion state
-    const currentEmotion = this.params.states[hsmmResult.state];
+    // Get current emotion state with bounds checking
+    const stateIndex = Math.min(hsmmResult.state, this.params.states.length - 1);
+    const currentEmotion = this.params.states[stateIndex] || 'Calmness';
     
     return {
       state: {
@@ -429,7 +476,7 @@ export class EmotionFusionEngine {
         faceWeight: this.fusionWeights.faceWeight,
         voiceWeight: this.fusionWeights.voiceWeight,
         faceQuality: this.faceQuality,
-        voiceQuality: this.voiceQuality
+        voiceQuality: hasVoiceActivity ? this.voiceQuality : 0 // Zero voice quality when no activity
       },
       kalmanResult: {
         V: kalmanState.x[0],
@@ -438,6 +485,38 @@ export class EmotionFusionEngine {
         covariance: kalmanState.P
       }
     };
+  }
+
+  private detectVoiceActivity(prosodyEmotions: Array<{name: string, score: number}>): number {
+    // Calculate total voice activity based on emotion intensity
+    if (prosodyEmotions.length === 0) {
+      return 0;
+    }
+    
+    // Sum up all emotion scores to get overall voice activity
+    const totalActivity = prosodyEmotions.reduce((sum, emotion) => sum + emotion.score, 0);
+    
+    // Normalize by number of emotions
+    return totalActivity / prosodyEmotions.length;
+  }
+
+  private updateFusionWeights(hasVoiceActivity: boolean): void {
+    if (!hasVoiceActivity) {
+      // When no voice activity, rely heavily on face
+      this.fusionWeights.faceWeight = 0.9;
+      this.fusionWeights.voiceWeight = 0.1;
+    } else {
+      // When voice activity is present, use quality-based weighting
+      const totalQuality = this.faceQuality + this.voiceQuality;
+      if (totalQuality > 0) {
+        this.fusionWeights.faceWeight = this.faceQuality / totalQuality;
+        this.fusionWeights.voiceWeight = this.voiceQuality / totalQuality;
+      } else {
+        // Fallback to equal weights if no quality data
+        this.fusionWeights.faceWeight = 0.5;
+        this.fusionWeights.voiceWeight = 0.5;
+      }
+    }
   }
 
   private calculateUncertainty(covariance: number[][]): number {
@@ -457,5 +536,6 @@ export class EmotionFusionEngine {
     this.faceQuality = 0;
     this.voiceQuality = 0;
     this.fusionWeights = { faceWeight: 0.5, voiceWeight: 0.5 };
+    this.lastVoiceActivity = 0;
   }
 } 

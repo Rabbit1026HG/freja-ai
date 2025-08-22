@@ -7,6 +7,7 @@ interface FusionEmotionDisplayProps {
 }
 
 export function FusionEmotionDisplay({ result, className = "" }: FusionEmotionDisplayProps) {
+  console.log('Fusion result',result);
   if (!result) {
     return (
       <div className={`bg-gray-800 text-white p-4 rounded-lg ${className}`}>
@@ -134,6 +135,22 @@ export function FusionEmotionDisplay({ result, className = "" }: FusionEmotionDi
             <div className="font-medium">{kalmanResult.D.toFixed(3)}</div>
           </div>
         </div>
+        
+        {/* VAD Activity Detection */}
+        <div className="mt-2 p-2 bg-gray-700 rounded">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-gray-400">Voice Activity:</span>
+            <div className="flex items-center space-x-2">
+              <div className={`w-2 h-2 rounded-full ${fusionWeights.voiceQuality > 0.1 ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`}></div>
+              <span className={`font-medium ${fusionWeights.voiceQuality > 0.1 ? 'text-green-400' : 'text-red-400'}`}>
+                {fusionWeights.voiceQuality > 0.1 ? 'Active' : 'Inactive'}
+              </span>
+            </div>
+          </div>
+          <div className="mt-1 text-xs text-gray-500">
+            Voice Quality: {(fusionWeights.voiceQuality * 100).toFixed(1)}%
+          </div>
+        </div>
       </div>
 
       {/* Phase-1 Info */}
@@ -144,7 +161,7 @@ export function FusionEmotionDisplay({ result, className = "" }: FusionEmotionDi
             <span>Phase-1: αGaussian=0.0 (Categorical Only)</span>
           </div>
           <div className="mt-1 text-gray-500">
-            No training required • 53 states • Poisson dwell • Lag-K=3
+            No training required • 48 states • Poisson dwell • Lag-K=3
           </div>
         </div>
       </div>
