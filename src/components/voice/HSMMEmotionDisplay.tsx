@@ -22,8 +22,18 @@ export const HSMMEmotionDisplay: React.FC<HSMMEmotionDisplayProps> = ({
   }
 
   const { currentState, stateHistory } = result;
-  const emotionStates = ['Neutral', 'Joy', 'Sadness', 'Anger', 'Fear', 'Surprise', 'Disgust', 'Contempt'];
-  const currentEmotion = emotionStates[currentState.state];
+  
+  // Use the full 48 emotion states from HSMM configuration
+  const emotionStates = [
+    'Admiration', 'Adoration', 'Aesthetic Appreciation', 'Amusement', 'Anger', 'Anxiety', 'Awe', 'Awkwardness',
+    'Boredom', 'Calmness', 'Concentration', 'Confusion', 'Contemplation', 'Contempt', 'Contentment', 'Craving',
+    'Desire', 'Determination', 'Disappointment', 'Disgust', 'Distress', 'Doubt', 'Ecstasy', 'Embarrassment',
+    'Empathic Pain', 'Entrancement', 'Envy', 'Excitement', 'Fear', 'Guilt', 'Horror', 'Interest', 'Joy',
+    'Love', 'Nostalgia', 'Pain', 'Pride', 'Realization', 'Relief', 'Romance', 'Sadness', 'Satisfaction',
+    'Shame', 'Surprise (negative)', 'Surprise (positive)', 'Sympathy', 'Tiredness', 'Triumph'
+  ];
+  
+  const currentEmotion = emotionStates[currentState.state] || `Unknown (${currentState.state})`;
 
   // Calculate stability metrics
   const recentStates = stateHistory.slice(-10);
@@ -132,7 +142,7 @@ export const HSMMEmotionDisplay: React.FC<HSMMEmotionDisplayProps> = ({
           {stateHistory.slice(-8).reverse().map((state, index) => (
             <div key={index} className="flex justify-between items-center py-1 border-b border-gray-700">
               <span className="text-sm text-gray-300">
-                {emotionStates[state.state]}
+                {emotionStates[state.state] || `Unknown (${state.state})`}
               </span>
               <div className="flex space-x-4 text-xs text-gray-400">
                 <span>{(state.stateProbability * 100).toFixed(0)}%</span>

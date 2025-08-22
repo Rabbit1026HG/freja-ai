@@ -24,8 +24,10 @@ import { VideoRecorder } from "@/lib/constants/face_measurement";
 import { FaceTrackedVideo } from "@/components/voice/FaceTrackedVideo";
 import { useEmotionKalmanFilter } from "@/hooks/useEmotionKalmanFilter";
 import { useEmotionHSMM } from "@/hooks/useEmotionHSMM";
+import { useEmotionFusion } from "@/hooks/useEmotionFusion";
 import { KalmanEmotionDisplay } from "@/components/voice/KalmanEmotionDisplay";
 import { HSMMEmotionDisplay } from "@/components/voice/HSMMEmotionDisplay";
+import { FusionEmotionDisplay } from "@/components/voice/FusionEmotionDisplay";
 
 type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 
@@ -58,6 +60,14 @@ export default function VoiceTS() {
     hsmmResult,
     fusionWeights,
   } = useEmotionHSMM();
+
+  // Phase-1 Fusion Engine
+  const {
+    updateEmotions: updateFusionEmotions,
+    resetFusion,
+    fusionResult,
+    isInitialized: fusionInitialized,
+  } = useEmotionFusion();
 
   // Auto-scroll transcript
   useEffect(() => {
@@ -98,6 +108,7 @@ export default function VoiceTS() {
     setErrorMessage(null);
     resetFilter();
     resetHSMM();
+    resetFusion();
   };
   // Get connection status display
   const getStatusColor = () => {
@@ -194,6 +205,11 @@ export default function VoiceTS() {
           );
           setErrorMessage(`Voice service error: ${msg.message ?? "Unknown error"}`);
           break;
+
+        case "assistant_prosody":
+          console.log("Assistant prosody",msg);
+          break;
+
         case "assistant_end":
           break;
 
@@ -333,6 +349,11 @@ export default function VoiceTS() {
     setPredictions(newPredictions);
     if (newPredictions.length == 0) {
       setExpressionStatus("No speech detected");
+      // Update fusion with empty prosody emotions when no speech detected
+      const currentFaceEmotions = faceEmotions || [];
+      if (fusionInitialized) {
+        updateFusionEmotions(currentFaceEmotions, []);
+      }
     } else {
       // Update Kalman filter with prosody emotions
       const prosodyEmotions = newPredictions[0]?.emotions || [];
@@ -343,6 +364,11 @@ export default function VoiceTS() {
       const kalmanResult = getCurrentResult();
       if (kalmanResult) {
         updateHSMMEmotions(currentFaceEmotions, prosodyEmotions, kalmanResult);
+      }
+      
+      // Update Phase-1 Fusion Engine
+      if (fusionInitialized) {
+        updateFusionEmotions(currentFaceEmotions, prosodyEmotions);
       }
     }
 
@@ -542,12 +568,22 @@ export default function VoiceTS() {
         setPredictions(newPredictions);
         if (newPredictions.length === 0) {
           setExpressionStatus("No speech detected");
+          // Update fusion with empty prosody emotions when no speech detected
+          const currentFace = faceEmotions || [];
+          if (fusionInitialized) {
+            updateFusionEmotions(currentFace, []);
+          }
         } else {
           const prosodyEmotions = newPredictions[0]?.emotions || [];
           updateProsodyEmotions(prosodyEmotions);
           const currentFace = faceEmotions || [];
           const kalman = getCurrentResult();
           if (kalman) updateHSMMEmotions(currentFace, prosodyEmotions, kalman);
+          
+          // Update Phase-1 Fusion Engine with voice activity
+          if (fusionInitialized) {
+            updateFusionEmotions(currentFace, prosodyEmotions);
+          }
         }
         if (audioBufferRef.current.length > 0) {
           modelsSendProsodyRequest();
@@ -574,6 +610,11 @@ export default function VoiceTS() {
             const currentProsody = predictions.length > 0 ? predictions[0]?.emotions || [] : [];
             const kalman = getCurrentResult();
             if (kalman) updateHSMMEmotions(newEmotions, currentProsody, kalman);
+            
+            // Update Phase-1 Fusion Engine
+            if (fusionInitialized) {
+              updateFusionEmotions(newEmotions, currentProsody);
+            }
           }
         });
         setTrackedFaces(newTrackedFaces);
@@ -768,6 +809,14 @@ export default function VoiceTS() {
                 ></div>
               </div>
             </div>
+            
+            {/* VAD Status */}
+            <div className="flex items-center space-x-2 bg-white/10 backdrop-blur-sm rounded-lg px-2 py-1 border border-white/20">
+              <div className={`w-2 h-2 rounded-full ${predictions.length > 0 ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`}></div>
+              <span className="text-xs text-white/80">
+                {predictions.length > 0 ? 'Voice Active' : 'Voice Inactive'}
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -880,6 +929,14 @@ export default function VoiceTS() {
         <HSMMEmotionDisplay 
           result={hsmmResult} 
           fusionWeights={fusionWeights} 
+          className="w-full" 
+        />
+      </div>
+
+      {/* Phase-1 Fusion Engine Results */}
+      <div className="w-full z-10 p-4">
+        <FusionEmotionDisplay 
+          result={fusionResult} 
           className="w-full" 
         />
       </div>
