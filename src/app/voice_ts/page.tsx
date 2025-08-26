@@ -93,6 +93,7 @@ export default function VoiceTS() {
     if (fusionResult) {
       const tts = buildTTSSettings(fusionResult);
       const system = buildSystemPrompt(BASE_PROMPT, fusionResult, true);
+      // console.log("TTS settings:", system);
       setTtsSettings(tts);
       setSystemPrompt(system);
     }
@@ -204,6 +205,7 @@ export default function VoiceTS() {
           // Defensive check
           if (!msg.message?.content) break;
           // Update session settings with current system prompt
+          // console.log("Sending session settings with system prompt:", systemPrompt);
           chatSocketRef.current?.sendSessionSettings({
             systemPrompt: systemPrompt
           });
@@ -332,8 +334,8 @@ export default function VoiceTS() {
 
   const expression_emotions =
     predictions.length == 0 ? [] : predictions[0].emotions;
-  if (expression_status) console.log("Voice status:", expression_status);
-  if (predictions.length != 0)
+  if (expression_status&&isConnected) console.log("Voice status:", expression_status);
+  if (predictions.length != 0&&isConnected)
     console.log("Voice Emotion:", expression_emotions);
   const expression_emotions_top = extractTopThreeEmotions(expression_emotions);
   async function expressionConnect() {
@@ -484,8 +486,8 @@ export default function VoiceTS() {
   const [trackedFaces, setTrackedFaces] = useState<TrackedFace[]>([]);
   const [faceEmotions, setFaceEmotions] = useState<Emotion[]>([]);
   const [faceStatus, setFaceStatus] = useState("");
-  if (faceStatus) console.log("Face status:", faceStatus);
-  if (faceEmotions) console.log("Face emotions:", faceEmotions);
+  if (faceStatus&&isConnected) console.log("Face status:", faceStatus);
+  if (faceEmotions.length!==0&&isConnected) console.log("Face emotions:", faceEmotions);
   const face_emotions_top = extractTopThreeEmotions(faceEmotions);
 
 
@@ -738,7 +740,7 @@ export default function VoiceTS() {
     <div
       className="flex flex-col min-h-screen w-full relative"
       style={{
-        // backgroundImage: "url('/background.png')",
+        backgroundImage: "url('/background.png')",
         backgroundSize: "cover",
         backgroundPosition: "center top",
         backgroundRepeat: "no-repeat",
