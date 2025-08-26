@@ -44,7 +44,9 @@ export default function VoiceTS() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   
   // Base prompt for the AI assistant
-  const BASE_PROMPT = `You are Freja, an empathetic AI assistant. You help users with their questions and concerns in a warm, understanding manner. Always be helpful, respectful, and emotionally intelligent in your responses.`;
+  const BASE_PROMPT = `You are Freja, an empathetic AI assistant. You help users with their questions and concerns in a warm, understanding manner. Always be helpful, respectful, and emotionally intelligent in your responses.
+  Always transcribe user speech and respond only in English. Do not switch languages or use non-English content for any part of the conversation.
+Regardless of the input language, transcribe and respond exclusively in English (en-US). Ignore auto language detection and do not use other languages.`;
   
   // State for TTS settings and system prompt
   const [ttsSettings, setTtsSettings] = useState<TTSSettings | null>(null);
@@ -67,8 +69,6 @@ export default function VoiceTS() {
   const {
     updateEmotions: updateHSMMEmotions,
     resetHSMM,
-    // currentState: hsmmCurrentState,
-    // stabilityAnalysis,
     hsmmResult,
     fusionWeights,
   } = useEmotionHSMM();
