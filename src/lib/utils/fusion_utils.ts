@@ -116,7 +116,7 @@ const DEFAULT_TTS_STYLE: TTSSettings = {
   }
 };
 
-interface TTSSettings extends TTSStyle {
+export interface TTSSettings extends TTSStyle {
   metadata: {
     emotion: string;
     confidence: number;
