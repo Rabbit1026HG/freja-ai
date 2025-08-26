@@ -28,6 +28,8 @@ import { useEmotionFusion } from "@/hooks/useEmotionFusion";
 import { KalmanEmotionDisplay } from "@/components/voice/KalmanEmotionDisplay";
 import { HSMMEmotionDisplay } from "@/components/voice/HSMMEmotionDisplay";
 import { FusionEmotionDisplay } from "@/components/voice/FusionEmotionDisplay";
+import { buildTTSSettings, buildSystemPrompt, TTSSettings } from "@/lib/utils/fusion_utils";
+import { getEmotionMetrics, EmotionMetrics } from "@/lib/utils/observability";
 
 type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 
@@ -40,6 +42,16 @@ export default function VoiceTS() {
     useState<ConnectionStatus>("disconnected");
   const [transcript, setTranscript] = useState<string[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  
+  // Base prompt for the AI assistant
+  const BASE_PROMPT = `You are Freja, an empathetic AI assistant. You help users with their questions and concerns in a warm, understanding manner. Always be helpful, respectful, and emotionally intelligent in your responses.`;
+  
+  // State for TTS settings and system prompt
+  const [ttsSettings, setTtsSettings] = useState<TTSSettings | null>(null);
+  const [systemPrompt, setSystemPrompt] = useState<string>(BASE_PROMPT);
+  
+  // State for observability metrics
+  const [metrics, setMetrics] = useState<EmotionMetrics | null>(null);
 
   // Kalman filter for emotion smoothing
   const {
@@ -75,6 +87,26 @@ export default function VoiceTS() {
       transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
     }
   }, [transcript]);
+
+  // Update TTS settings and system prompt when fusion results change
+  useEffect(() => {
+    if (fusionResult) {
+      const tts = buildTTSSettings(fusionResult);
+      const system = buildSystemPrompt(BASE_PROMPT, fusionResult, true);
+      setTtsSettings(tts);
+      setSystemPrompt(system);
+    }
+  }, [fusionResult, BASE_PROMPT]);
+
+  // Update observability metrics periodically
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const currentMetrics = getEmotionMetrics();
+      setMetrics(currentMetrics);
+    }, 1000); // Update every second
+
+    return () => clearInterval(interval);
+  }, []);
 
   // Ensure we clean up all streams/sockets when component unmounts
   useEffect(() => {
@@ -171,6 +203,10 @@ export default function VoiceTS() {
           playerRef.current?.stop();
           // Defensive check
           if (!msg.message?.content) break;
+          // Update session settings with current system prompt
+          chatSocketRef.current?.sendSessionSettings({
+            systemPrompt: systemPrompt
+          });
           const messageText = msg.message.content;
           if (!msg.interim) {
             setTranscript((prev) => [...prev, `Robert: ${messageText}`]);
@@ -702,7 +738,7 @@ export default function VoiceTS() {
     <div
       className="flex flex-col min-h-screen w-full relative"
       style={{
-        backgroundImage: "url('/background.png')",
+        // backgroundImage: "url('/background.png')",
         backgroundSize: "cover",
         backgroundPosition: "center top",
         backgroundRepeat: "no-repeat",
@@ -939,6 +975,81 @@ export default function VoiceTS() {
           result={fusionResult} 
           className="w-full" 
         />
+      </div>
+
+      {/* TTS Settings and System Prompt Display */}
+      <div className="w-full z-10 p-4">
+        <div className="bg-white/10 backdrop-blur-sm rounded-lg p-4 border border-white/20">
+          <h3 className="text-white font-semibold mb-2">TTS Settings & System Prompt</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <h4 className="text-white/80 text-sm font-medium mb-1">TTS Settings</h4>
+              {ttsSettings ? (
+                <div className="text-xs text-white/70 space-y-1">
+                  <p>Voice: {ttsSettings.voice}</p>
+                  <p>Speed: {ttsSettings.speed.toFixed(2)}</p>
+                  <p>Pitch: {ttsSettings.pitch.toFixed(2)}</p>
+                  <p>Volume: {ttsSettings.volume.toFixed(2)}</p>
+                  <p>Emotion: {ttsSettings.metadata.emotion}</p>
+                  <p>Confidence: {(ttsSettings.metadata.confidence * 100).toFixed(1)}%</p>
+                </div>
+              ) : (
+                <p className="text-white/50 text-xs">No TTS settings available</p>
+              )}
+            </div>
+            <div>
+              <h4 className="text-white/80 text-sm font-medium mb-1">System Prompt</h4>
+              <div className="text-xs text-white/70 max-h-32 overflow-y-auto">
+                <p className="whitespace-pre-wrap">{systemPrompt}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Observability Metrics Display */}
+      <div className="w-full z-10 p-4">
+        <div className="bg-white/10 backdrop-blur-sm rounded-lg p-4 border border-white/20">
+          <h3 className="text-white font-semibold mb-2">Observability Metrics</h3>
+          {metrics ? (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+              <div className="text-white/70">
+                <p className="font-medium">State Switches</p>
+                <p className="text-white">{metrics.stateSwitchesTotal}</p>
+              </div>
+              <div className="text-white/70">
+                <p className="font-medium">Fallback Activations</p>
+                <p className="text-white">{metrics.fallbackActivationsTotal}</p>
+              </div>
+              <div className="text-white/70">
+                <p className="font-medium">State Probability</p>
+                <p className="text-white">{(metrics.currentStateProbability * 100).toFixed(1)}%</p>
+              </div>
+              <div className="text-white/70">
+                <p className="font-medium">Covariance Trace</p>
+                <p className="text-white">{metrics.kalmanCovarianceTrace.toFixed(3)}</p>
+              </div>
+              <div className="text-white/70">
+                <p className="font-medium">Face Weight</p>
+                <p className="text-white">{(metrics.fusionFaceWeight * 100).toFixed(0)}%</p>
+              </div>
+              <div className="text-white/70">
+                <p className="font-medium">Voice Weight</p>
+                <p className="text-white">{(metrics.fusionVoiceWeight * 100).toFixed(0)}%</p>
+              </div>
+              <div className="text-white/70">
+                <p className="font-medium">Avg Latency</p>
+                <p className="text-white">{metrics.averageLatencyMs.toFixed(1)}ms</p>
+              </div>
+              <div className="text-white/70">
+                <p className="font-medium">Avg Uncertainty</p>
+                <p className="text-white">{metrics.averageUncertainty.toFixed(3)}</p>
+              </div>
+            </div>
+          ) : (
+            <p className="text-white/50 text-xs">No metrics available</p>
+          )}
+        </div>
       </div>
 
       {/* Raw Emotion Data */}

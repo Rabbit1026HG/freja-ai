@@ -1,5 +1,6 @@
 import { NullProjector } from './null_projector';
-import { FACE_LABELS_48, PROSODY_LABELS_48, emotionsToScores, getTopKEmotions } from '@/lib/constants/emotion_labels';
+import { emotionsToScores, getTopKEmotions } from '@/lib/constants/emotion_labels';
+import { updateEmotionMetrics, shouldUseFallback, getFallbackState, emotionObservability } from '@/lib/utils/observability';
 
 // Types for the fusion engine
 export interface KalmanConfig {
@@ -249,19 +250,44 @@ export class HSMMFilter {
     const voiceActivity = this.detectVoiceActivity(prosodyScores);
     const hasVoiceActivity = voiceActivity > 0.1; // Voice activity threshold
     
+    // Calculate quality-based fusion weights
+    const faceTopK = getTopKEmotions(faceScores, this.states, 3);
+    const prosodyTopK = getTopKEmotions(prosodyScores, this.states, 3);
+    
+    const faceQuality = faceTopK.reduce((sum, item) => sum + item.quality, 0) / faceTopK.length;
+    const voiceQuality = prosodyTopK.reduce((sum, item) => sum + item.quality, 0) / prosodyTopK.length;
+    
+    // Compute modal confidence weighting (top 3 mean)
+    const totalQuality = faceQuality + voiceQuality;
+    const wF = totalQuality > 0 ? faceQuality / totalQuality : 0.5;
+    const wV = totalQuality > 0 ? voiceQuality / totalQuality : 0.5;
+    
+    // Debug logging for fusion weights
+    if (Math.random() < 0.01) { // Log 1% of the time to avoid spam
+      console.log('Fusion Weights:', {
+        faceQuality: faceQuality.toFixed(3),
+        voiceQuality: voiceQuality.toFixed(3),
+        wF: wF.toFixed(3),
+        wV: wV.toFixed(3),
+        hasVoiceActivity,
+        totalQuality: totalQuality.toFixed(3)
+      });
+    }
+    
     // Handle potential mismatch between scores length and states length
     const maxLength = Math.min(this.states.length, Math.max(faceScores.length, prosodyScores.length));
     
     for (let i = 0; i < maxLength; i++) {
-      const faceScore = faceScores[i] || 0;
-      const prosodyScore = prosodyScores[i] || 0;
+      const f = faceScores[i] || 0;
+      const v = prosodyScores[i] || 0;
       
+      // Apply modal confidence weighting with VAD degradation
       if (hasVoiceActivity) {
-        // When voice activity is present, use weighted fusion
-        probs[i] = (faceScore * 0.6 + prosodyScore * 0.4);
+        // Use computed weights for fusion when voice activity is present
+        probs[i] = wF * f + wV * v;
       } else {
-        // When no voice activity, rely heavily on face
-        probs[i] = faceScore * 0.9;
+        // Degrade to face-only when VAD is low
+        probs[i] = f;
       }
     }
     
@@ -426,6 +452,8 @@ export class EmotionFusionEngine {
     faceEmotions: Array<{name: string, score: number}>,
     prosodyEmotions: Array<{name: string, score: number}>
   ): FusionResult {
+    const startTime = Date.now();
+    
     // Convert emotions to score arrays
     const faceScores = emotionsToScores(faceEmotions, this.labelsFace);
     const prosodyScores = emotionsToScores(prosodyEmotions, this.labelsProsody);
@@ -462,7 +490,8 @@ export class EmotionFusionEngine {
     const stateIndex = Math.min(hsmmResult.state, this.params.states.length - 1);
     const currentEmotion = this.params.states[stateIndex] || 'Calmness';
     
-    return {
+    // Create initial result
+    const result = {
       state: {
         emotion: currentEmotion,
         probability: hsmmResult.probability,
@@ -485,6 +514,35 @@ export class EmotionFusionEngine {
         covariance: kalmanState.P
       }
     };
+    
+    // Update observability metrics
+    const latencyMs = Date.now() - startTime;
+    updateEmotionMetrics(result, latencyMs);
+    
+    // Update fallback state with stable states
+    emotionObservability.updateFallbackState(result);
+    
+    // Check if fallback should be activated
+    if (shouldUseFallback()) {
+      const fallbackState = getFallbackState();
+      if (fallbackState) {
+        // Temporarily bypass fusion result with previous EMA / stable state
+        console.warn('Fallback activated: Using EMA state due to high uncertainty or frequent state switches');
+        
+        // Override result with fallback state
+        result.state = {
+          emotion: fallbackState.emotion,
+          probability: fallbackState.probability,
+          duration: Math.floor(fallbackState.duration),
+          uncertainty: 0.5, // Reduced uncertainty for fallback
+          timestamp: fallbackState.timestamp,
+          isStable: true
+        };
+        result.stateProbability = fallbackState.probability;
+      }
+    }
+    
+    return result;
   }
 
   private detectVoiceActivity(prosodyEmotions: Array<{name: string, score: number}>): number {
