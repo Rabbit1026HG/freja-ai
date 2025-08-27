@@ -38,6 +38,28 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
     setIsConnected(currentStatus === "connected");
   }, [status]);
 
+  // Helper function to get top 3 emotional expressions
+  const getTop3Emotions = (prosodyScores: unknown) => {
+    if (!prosodyScores || typeof prosodyScores !== 'object') {
+      return '';
+    }
+    
+    // Convert object to array of [expression, score] pairs
+    const emotions = Object.entries(prosodyScores as Record<string, unknown>)
+      .map(([expression, score]) => ({ expression, score: Number(score) }))
+      .sort((a, b) => b.score - a.score) // Sort by score descending
+      .slice(0, 3); // Get top 3
+    
+    if (emotions.length === 0) {
+      return '';
+    }
+    
+    // Format as {score1, expression1, score2, expression2, score3, expression3}
+    return `{${emotions.map(emotion => 
+      `${emotion.score.toFixed(3)}, ${emotion.expression}`
+    ).join(', ')}}`;
+  };
+
   // Handle messages
   useEffect(() => {
     if (messages && messages.length > 0) {
@@ -51,11 +73,15 @@ function VoiceChatInner({ apiKey, configId }: VoiceChatProps) {
         }
         const messageText = lastMessage.message?.content || "";
         if (messageText) {
+          const emotionText = lastMessage.type === "user_message" 
+            ? getTop3Emotions(lastMessage.models.prosody?.scores)
+            : '';
+          
           setTranscript((prev) => [
             ...prev,
             `${
               lastMessage.type === "user_message" ? "Robert" : "Freja"
-            }: ${messageText}`,
+            }: ${messageText}${emotionText ? ` ${emotionText}` : ''}`,
           ]);
         }
       }

@@ -1,7 +1,6 @@
 "use client"
 
 import { useState, useRef, useEffect, useCallback } from "react"
-import { HumeClient } from "hume"
 import Button from "@/components/ui/Button"
 import Card from "@/components/ui/Card"
 import { cn } from "@/lib/utils/cn"
