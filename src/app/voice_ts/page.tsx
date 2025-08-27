@@ -25,9 +25,9 @@ import { FaceTrackedVideo } from "@/components/voice/FaceTrackedVideo";
 import { useEmotionKalmanFilter } from "@/hooks/useEmotionKalmanFilter";
 import { useEmotionHSMM } from "@/hooks/useEmotionHSMM";
 import { useEmotionFusion } from "@/hooks/useEmotionFusion";
-import { KalmanEmotionDisplay } from "@/components/voice/KalmanEmotionDisplay";
-import { HSMMEmotionDisplay } from "@/components/voice/HSMMEmotionDisplay";
-import { FusionEmotionDisplay } from "@/components/voice/FusionEmotionDisplay";
+// import { KalmanEmotionDisplay } from "@/components/voice/KalmanEmotionDisplay";
+// import { HSMMEmotionDisplay } from "@/components/voice/HSMMEmotionDisplay";
+// import { FusionEmotionDisplay } from "@/components/voice/FusionEmotionDisplay";
 import { buildTTSSettings, buildSystemPrompt, TTSSettings } from "@/lib/utils/fusion_utils";
 import { getEmotionMetrics, EmotionMetrics } from "@/lib/utils/observability";
 
@@ -49,16 +49,16 @@ export default function VoiceTS() {
 Regardless of the input language, transcribe and respond exclusively in English (en-US). Ignore auto language detection and do not use other languages.`;
   
   // State for TTS settings and system prompt
-  const [ttsSettings, setTtsSettings] = useState<TTSSettings | null>(null);
-  const [systemPrompt, setSystemPrompt] = useState<string>(BASE_PROMPT);
+  const [, setTtsSettings] = useState<TTSSettings | null>(null);
+  const [, setSystemPrompt] = useState<string>(BASE_PROMPT);
   
   // State for observability metrics
-  const [metrics, setMetrics] = useState<EmotionMetrics | null>(null);
+  const [, setMetrics] = useState<EmotionMetrics | null>(null);
 
   // Kalman filter for emotion smoothing
   const {
-    filteredResult,
-    // debugInfo,
+    // filteredResult,
+    // // debugInfo,
     updateFaceEmotions,
     updateProsodyEmotions,
     resetFilter,
@@ -69,8 +69,8 @@ Regardless of the input language, transcribe and respond exclusively in English 
   const {
     updateEmotions: updateHSMMEmotions,
     resetHSMM,
-    hsmmResult,
-    fusionWeights,
+    // hsmmResult,
+    // fusionWeights,
   } = useEmotionHSMM();
 
   // Phase-1 Fusion Engine
@@ -170,6 +170,27 @@ Regardless of the input language, transcribe and respond exclusively in English 
     }
   };
 
+  const getTop3Emotions = (prosodyScores: unknown) => {
+    if (!prosodyScores || typeof prosodyScores !== 'object') {
+      return '';
+    }
+    
+    // Convert object to array of [expression, score] pairs
+    const emotions = Object.entries(prosodyScores as Record<string, unknown>)
+      .map(([expression, score]) => ({ expression, score: Number(score) }))
+      .sort((a, b) => b.score - a.score) // Sort by score descending
+      .slice(0, 3); // Get top 3
+    
+    if (emotions.length === 0) {
+      return '';
+    }
+    
+    // Format as {score1, expression1, score2, expression2, score3, expression3}
+    return `{${emotions.map(emotion => 
+      `${emotion.score.toFixed(3)}, ${emotion.expression}`
+    ).join(', ')}}`;
+  };
+
   // Hume voice script
   const chatSocketRef = useRef<ChatSocket | null>(null);
   const voiceRecorderRef = useRef<MediaRecorder | null>(null);
@@ -204,13 +225,14 @@ Regardless of the input language, transcribe and respond exclusively in English 
           playerRef.current?.stop();
           // Defensive check
           if (!msg.message?.content) break;
-          // Update session settings with current system prompt
-          // console.log("Sending session settings with system prompt:", systemPrompt);
-          chatSocketRef.current?.sendSessionSettings({
-            systemPrompt: systemPrompt
-          });
+          
           const messageText = msg.message.content;
           if (!msg.interim) {
+            const emotion_result = `voice: ${getTop3Emotions(msg.models.prosody?.scores)}, face: {${face_emotions_top.map(emotion => `${emotion.score} , ${emotion.name}`).join(' , ')}}`
+            console.log("Emotion result:", emotion_result);
+            chatSocketRef.current?.sendSessionSettings({
+              systemPrompt: emotion_result
+            });
             setTranscript((prev) => [...prev, `Robert: ${messageText}`]);
           }
           break;
@@ -245,7 +267,7 @@ Regardless of the input language, transcribe and respond exclusively in English 
           break;
 
         case "assistant_prosody":
-          console.log("Assistant prosody",msg);
+          // console.log("Assistant prosody",msg);
           break;
 
         case "assistant_end":
@@ -329,15 +351,15 @@ Regardless of the input language, transcribe and respond exclusively in English 
   const expression_numReconnects = useRef(0);
   const serverReadyRef = useRef(true);
   const [predictions, setPredictions] = useState<AudioPrediction[]>([]);
-  const [expression_status, setExpressionStatus] = useState("");
+  const [, setExpressionStatus] = useState("");
   const maxReconnects = 3;
 
-  const expression_emotions =
-    predictions.length == 0 ? [] : predictions[0].emotions;
-  if (expression_status&&isConnected) console.log("Voice status:", expression_status);
-  if (predictions.length != 0&&isConnected)
-    console.log("Voice Emotion:", expression_emotions);
-  const expression_emotions_top = extractTopThreeEmotions(expression_emotions);
+  // const expression_emotions =
+  //   predictions.length == 0 ? [] : predictions[0].emotions;
+  // if (expression_status&&isConnected) console.log("Voice status:", expression_status);
+  // if (predictions.length != 0&&isConnected)
+  //   console.log("Voice Emotion:", expression_emotions);
+  // const expression_emotions_top = extractTopThreeEmotions(expression_emotions);
   async function expressionConnect() {
     const socketUrl = `wss://api.hume.ai/v0/stream/models?apikey=${apiKey}`;
 
@@ -485,9 +507,9 @@ Regardless of the input language, transcribe and respond exclusively in English 
   const faceRecorderCreated = useRef(false);
   const [trackedFaces, setTrackedFaces] = useState<TrackedFace[]>([]);
   const [faceEmotions, setFaceEmotions] = useState<Emotion[]>([]);
-  const [faceStatus, setFaceStatus] = useState("");
-  if (faceStatus&&isConnected) console.log("Face status:", faceStatus);
-  if (faceEmotions.length!==0&&isConnected) console.log("Face emotions:", faceEmotions);
+  const [, setFaceStatus] = useState("");
+  // if (faceStatus&&isConnected) console.log("Face status:", faceStatus);
+  // if (faceEmotions.length!==0&&isConnected) console.log("Face emotions:", faceEmotions);
   const face_emotions_top = extractTopThreeEmotions(faceEmotions);
 
 
@@ -860,7 +882,7 @@ Regardless of the input language, transcribe and respond exclusively in English 
       </div>
 
       {/* Conversation Area */}
-      <div className="relative z-10 flex-1 flex flex-col overflow-hidden max-h-[500px]">
+      <div className="relative z-10 flex-1 flex flex-col overflow-hidden">
         <div
           ref={transcriptRef}
           className="flex-1 overflow-y-auto px-4 py-6 space-y-3 custom-scrollbar"
@@ -958,29 +980,29 @@ Regardless of the input language, transcribe and respond exclusively in English 
         </div>
       </div>
       {/* Kalman Filter Results */}
-      <div className="w-full z-10 p-4">
+      {/* <div className="w-full z-10 p-4">
         <KalmanEmotionDisplay result={filteredResult} className="w-full" />
-      </div>
+      </div> */}
 
       {/* HSMM Results */}
-      <div className="w-full z-10 p-4">
+      {/* <div className="w-full z-10 p-4">
         <HSMMEmotionDisplay 
           result={hsmmResult} 
           fusionWeights={fusionWeights} 
           className="w-full" 
         />
-      </div>
+      </div> */}
 
       {/* Phase-1 Fusion Engine Results */}
-      <div className="w-full z-10 p-4">
+      {/* <div className="w-full z-10 p-4">
         <FusionEmotionDisplay 
           result={fusionResult} 
           className="w-full" 
         />
-      </div>
+      </div> */}
 
       {/* TTS Settings and System Prompt Display */}
-      <div className="w-full z-10 p-4">
+      {/* <div className="w-full z-10 p-4">
         <div className="bg-white/10 backdrop-blur-sm rounded-lg p-4 border border-white/20">
           <h3 className="text-white font-semibold mb-2">TTS Settings & System Prompt</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1007,10 +1029,10 @@ Regardless of the input language, transcribe and respond exclusively in English 
             </div>
           </div>
         </div>
-      </div>
+      </div> */}
 
       {/* Observability Metrics Display */}
-      <div className="w-full z-10 p-4">
+      {/* <div className="w-full z-10 p-4">
         <div className="bg-white/10 backdrop-blur-sm rounded-lg p-4 border border-white/20">
           <h3 className="text-white font-semibold mb-2">Observability Metrics</h3>
           {metrics ? (
@@ -1052,10 +1074,10 @@ Regardless of the input language, transcribe and respond exclusively in English 
             <p className="text-white/50 text-xs">No metrics available</p>
           )}
         </div>
-      </div>
+      </div> */}
 
       {/* Raw Emotion Data */}
-      <div className="w-full h-[100px] bg-gray-100 z-10 text-black p-5 rounded-md">
+      {/* <div className="w-full h-[100px] bg-gray-100 z-10 text-black p-5 rounded-md">
         <div className="flex gap-2 w-full h-full">
           <div className="flex-1 flex flex-col gap-2 border-r-2 border-black">
             <p className="text-md text-center font-semibold">Raw Voice Expression</p>
@@ -1080,22 +1102,8 @@ Regardless of the input language, transcribe and respond exclusively in English 
             </div>
           </div>
         </div>
-      </div>
+      </div> */}
 
-      {/* Debug Panel */}
-      {/* {debugInfo && (
-        <div className="w-full bg-gray-800 text-white z-10 p-4 text-xs">
-          <h4 className="font-semibold mb-2">Kalman Filter Debug Info:</h4>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <p><strong>State:</strong> {JSON.stringify(debugInfo.state, null, 2)}</p>
-            </div>
-            <div>
-              <p><strong>Covariance:</strong> {JSON.stringify(debugInfo.covariance, null, 2)}</p>
-            </div>
-          </div>
-        </div>
-      )} */}
 
       {/* Custom styles */}
       <style jsx global>{`
