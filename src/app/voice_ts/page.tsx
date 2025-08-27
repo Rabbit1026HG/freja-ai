@@ -81,13 +81,29 @@ Regardless of the input language, transcribe and respond exclusively in English 
     isInitialized: fusionInitialized,
   } = useEmotionFusion();
 
+  
+  // Hume Face expression script
+  const faceSocketRef = useRef<WebSocket | null>(null);
+  const faceRecorderRef = useRef<VideoRecorder | null>(null);
+  const facePhotoRef = useRef<HTMLCanvasElement | null>(null);
+  const faceMountRef = useRef(true);
+  const faceRecorderCreated = useRef(false);
+  const [trackedFaces, setTrackedFaces] = useState<TrackedFace[]>([]);
+  const [faceEmotions, setFaceEmotions] = useState<Emotion[]>([]);
+  const [, setFaceStatus] = useState("");
+  const faceEmotionsRef = useRef<Emotion[]>([]);
+  // if (faceStatus&&isConnected) console.log("Face status:", faceStatus);
+  // if (faceEmotions.length!==0&&isConnected) console.log("Face emotions:", faceEmotions);
+  // const face_emotions_top = extractTopThreeEmotions(faceEmotions);
   // Auto-scroll transcript
   useEffect(() => {
     if (transcriptRef.current) {
       transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
     }
   }, [transcript]);
-
+  useEffect(() => {
+    faceEmotionsRef.current = faceEmotions;
+  }, [faceEmotions]);
   // Update TTS settings and system prompt when fusion results change
   useEffect(() => {
     if (fusionResult) {
@@ -228,7 +244,12 @@ Regardless of the input language, transcribe and respond exclusively in English 
           
           const messageText = msg.message.content;
           if (!msg.interim) {
-            const emotion_result = `voice: ${getTop3Emotions(msg.models.prosody?.scores)}, face: {${face_emotions_top.map(emotion => `${emotion.score} , ${emotion.name}`).join(' , ')}}`
+            // Calculate top 3 face emotions from current state
+            const currentFaceEmotionsTop = extractTopThreeEmotions(faceEmotionsRef.current);
+            const faceEmotionsString = currentFaceEmotionsTop.length > 0 
+              ? currentFaceEmotionsTop.map(emotion => `${emotion.score} , ${emotion.name}`).join(' , ')
+              : 'no face detected';
+            const emotion_result = `voice: ${getTop3Emotions(msg.models.prosody?.scores)}, face: {${faceEmotionsString}}`
             console.log("Emotion result:", emotion_result);
             chatSocketRef.current?.sendSessionSettings({
               systemPrompt: emotion_result
@@ -499,19 +520,6 @@ Regardless of the input language, transcribe and respond exclusively in English 
     }
   }
 
-  // Hume Face expression script
-  const faceSocketRef = useRef<WebSocket | null>(null);
-  const faceRecorderRef = useRef<VideoRecorder | null>(null);
-  const facePhotoRef = useRef<HTMLCanvasElement | null>(null);
-  const faceMountRef = useRef(true);
-  const faceRecorderCreated = useRef(false);
-  const [trackedFaces, setTrackedFaces] = useState<TrackedFace[]>([]);
-  const [faceEmotions, setFaceEmotions] = useState<Emotion[]>([]);
-  const [, setFaceStatus] = useState("");
-  // if (faceStatus&&isConnected) console.log("Face status:", faceStatus);
-  // if (faceEmotions.length!==0&&isConnected) console.log("Face emotions:", faceEmotions);
-  const face_emotions_top = extractTopThreeEmotions(faceEmotions);
-
 
   function faceStopEverything() {
     // Delegate to unified models stop
@@ -760,7 +768,7 @@ Regardless of the input language, transcribe and respond exclusively in English 
 
   return (
     <div
-      className="flex flex-col min-h-screen w-full relative"
+      className="flex flex-col h-screen w-full relative"
       style={{
         backgroundImage: "url('/background.png')",
         backgroundSize: "cover",
@@ -829,7 +837,7 @@ Regardless of the input language, transcribe and respond exclusively in English 
       )}
 
       {/* Participants Bar */}
-      <div className="relative z-10 bg-white/10 backdrop-blur-sm py-2 px-4 border-b border-white/20">
+      <div className="relative z-10 bg-white/10 backdrop-blur-sm py-2 px-4 border-b border-white/20 max-h-[500px]">
         <div className="container mx-auto px-4">
           <div className="flex items-center justify-between">
             {/* User Info */}

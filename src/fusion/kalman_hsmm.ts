@@ -263,16 +263,16 @@ export class HSMMFilter {
     const wV = totalQuality > 0 ? voiceQuality / totalQuality : 0.5;
     
     // Debug logging for fusion weights
-    if (Math.random() < 0.01) { // Log 1% of the time to avoid spam
-      console.log('Fusion Weights:', {
-        faceQuality: faceQuality.toFixed(3),
-        voiceQuality: voiceQuality.toFixed(3),
-        wF: wF.toFixed(3),
-        wV: wV.toFixed(3),
-        hasVoiceActivity,
-        totalQuality: totalQuality.toFixed(3)
-      });
-    }
+    // if (Math.random() < 0.01) { // Log 1% of the time to avoid spam
+    //   console.log('Fusion Weights:', {
+    //     faceQuality: faceQuality.toFixed(3),
+    //     voiceQuality: voiceQuality.toFixed(3),
+    //     wF: wF.toFixed(3),
+    //     wV: wV.toFixed(3),
+    //     hasVoiceActivity,
+    //     totalQuality: totalQuality.toFixed(3)
+    //   });
+    // }
     
     // Handle potential mismatch between scores length and states length
     const maxLength = Math.min(this.states.length, Math.max(faceScores.length, prosodyScores.length));
