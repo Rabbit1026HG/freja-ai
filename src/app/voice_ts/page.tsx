@@ -890,9 +890,9 @@ Regardless of the input language, transcribe and respond exclusively in English 
             
             {/* VAD Status */}
             <div className="flex items-center space-x-2 bg-white/10 backdrop-blur-sm rounded-lg px-2 py-1 border border-white/20">
-              <div className={`w-2 h-2 rounded-full ${predictions.length > 0 ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`}></div>
+              <div className={`w-2 h-2 rounded-full ${isConnected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`}></div>
               <span className="text-xs text-white/80">
-                {predictions.length > 0 ? 'Voice Active' : 'Voice Inactive'}
+                {isConnected ? 'Voice Active' : 'Voice Inactive'}
               </span>
             </div>
           </div>
