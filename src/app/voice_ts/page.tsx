@@ -95,15 +95,44 @@ Regardless of the input language, transcribe and respond exclusively in English 
   // if (faceStatus&&isConnected) console.log("Face status:", faceStatus);
   // if (faceEmotions.length!==0&&isConnected) console.log("Face emotions:", faceEmotions);
   // const face_emotions_top = extractTopThreeEmotions(faceEmotions);
+
+    // Hume expression measurement streaming script
+
+  const modelName = "prosody";
+  const recordingLengthMs = 500;
+  const streamWindowLengthMs = 5000;
+  const expressionSocketRef = useRef<WebSocket | null>(null);
+  const modelsSocketRef = useRef<WebSocket | null>(null);
+  const expression_recorderRef = useRef<AudioRecorder | null>(null);
+  const audioBufferRef = useRef<Blob[]>([]);
+  const expression_mountRef = useRef(true);
+  const expression_numReconnects = useRef(0);
+  const serverReadyRef = useRef(true);
+  const [predictions, setPredictions] = useState<AudioPrediction[]>([]);
+  // const voiceEmotionsRef = useRef<Emotion[]>([]);
+  const [, setExpressionStatus] = useState("");
+  const maxReconnects = 3;
+    const expression_emotions =
+    predictions.length == 0 ? [] : predictions[0].emotions;
+  // if (expression_status&&isConnected) console.log("Voice status:", expression_status);
+  // if (predictions.length != 0&&isConnected)
+  //   console.log("Voice Emotion:", expression_emotions);
+  const expression_emotions_top = extractTopThreeEmotions(expression_emotions);
+
   // Auto-scroll transcript
   useEffect(() => {
     if (transcriptRef.current) {
       transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
     }
   }, [transcript]);
+
   useEffect(() => {
     faceEmotionsRef.current = faceEmotions;
   }, [faceEmotions]);
+
+  // useEffect(() => {
+  //   voiceEmotionsRef.current = predictions.length == 0 ? [] : predictions[0].emotions;
+  // }, [predictions]);
   // Update TTS settings and system prompt when fusion results change
   useEffect(() => {
     if (fusionResult) {
@@ -359,28 +388,9 @@ Regardless of the input language, transcribe and respond exclusively in English 
     }
   }
 
-  // Hume expression measurement streaming script
 
-  const modelName = "prosody";
-  const recordingLengthMs = 500;
-  const streamWindowLengthMs = 5000;
-  const expressionSocketRef = useRef<WebSocket | null>(null);
-  const modelsSocketRef = useRef<WebSocket | null>(null);
-  const expression_recorderRef = useRef<AudioRecorder | null>(null);
-  const audioBufferRef = useRef<Blob[]>([]);
-  const expression_mountRef = useRef(true);
-  const expression_numReconnects = useRef(0);
-  const serverReadyRef = useRef(true);
-  const [predictions, setPredictions] = useState<AudioPrediction[]>([]);
-  const [, setExpressionStatus] = useState("");
-  const maxReconnects = 3;
 
-  // const expression_emotions =
-  //   predictions.length == 0 ? [] : predictions[0].emotions;
-  // if (expression_status&&isConnected) console.log("Voice status:", expression_status);
-  // if (predictions.length != 0&&isConnected)
-  //   console.log("Voice Emotion:", expression_emotions);
-  // const expression_emotions_top = extractTopThreeEmotions(expression_emotions);
+
   async function expressionConnect() {
     const socketUrl = `wss://api.hume.ai/v0/stream/models?apikey=${apiKey}`;
 
@@ -1085,7 +1095,7 @@ Regardless of the input language, transcribe and respond exclusively in English 
       </div> */}
 
       {/* Raw Emotion Data */}
-      {/* <div className="w-full h-[100px] bg-gray-100 z-10 text-black p-5 rounded-md">
+      <div className="w-full h-[100px] bg-gray-100 z-10 text-black p-5 rounded-md">
         <div className="flex gap-2 w-full h-full">
           <div className="flex-1 flex flex-col gap-2 border-r-2 border-black">
             <p className="text-md text-center font-semibold">Raw Voice Expression</p>
@@ -1101,7 +1111,7 @@ Regardless of the input language, transcribe and respond exclusively in English 
           <div className="flex-1 flex flex-col gap-2">
             <p className="text-md text-center font-semibold">Raw Face Expression</p>
             <div className="flex gap-2">
-              {face_emotions_top.map((emotion, index) => (
+              {extractTopThreeEmotions(faceEmotionsRef.current).map((emotion, index) => (
                 <div className="flex gap-2 w-full items-center" key={index}>
                   <p className="flex-1 text-md">{emotion.name} :</p>
                   <p className="flex-1 text-md">{emotion.score}</p>
@@ -1110,7 +1120,7 @@ Regardless of the input language, transcribe and respond exclusively in English 
             </div>
           </div>
         </div>
-      </div> */}
+      </div>
 
 
       {/* Custom styles */}
