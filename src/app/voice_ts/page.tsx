@@ -28,11 +28,27 @@ import { useEmotionFusion } from "@/hooks/useEmotionFusion";
 // import { KalmanEmotionDisplay } from "@/components/voice/KalmanEmotionDisplay";
 // import { HSMMEmotionDisplay } from "@/components/voice/HSMMEmotionDisplay";
 // import { FusionEmotionDisplay } from "@/components/voice/FusionEmotionDisplay";
-import { buildTTSSettings, buildSystemPrompt, TTSSettings } from "@/lib/utils/fusion_utils";
+import {
+  buildTTSSettings,
+  buildSystemPrompt,
+  TTSSettings,
+} from "@/lib/utils/fusion_utils";
 import { getEmotionMetrics, EmotionMetrics } from "@/lib/utils/observability";
+import SyncLips from "@/components/voice/SyncLips";
+import {
+  appendBase64AudioChunk,
+  audioChunks,
+  clearAudioChunks,
+  getAccumulatedAudioBuffer,
+  getMediaStream,
+  getOriginalMediaStream,
+  writeChunk,
+  // writeChunk,
+} from "@/lib/utils/utilities";
 
 type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
 export default function VoiceTS() {
   const apiKey = process.env.NEXT_PUBLIC_HUME_API_KEY!;
   const configId = process.env.NEXT_PUBLIC_HUME_CONFIG_ID!;
@@ -42,16 +58,16 @@ export default function VoiceTS() {
     useState<ConnectionStatus>("disconnected");
   const [transcript, setTranscript] = useState<string[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  
+
   // Base prompt for the AI assistant
   const BASE_PROMPT = `You are Freja, an empathetic AI assistant. You help users with their questions and concerns in a warm, understanding manner. Always be helpful, respectful, and emotionally intelligent in your responses.
   Always transcribe user speech and respond only in English. Do not switch languages or use non-English content for any part of the conversation.
 Regardless of the input language, transcribe and respond exclusively in English (en-US). Ignore auto language detection and do not use other languages.`;
-  
+
   // State for TTS settings and system prompt
   const [, setTtsSettings] = useState<TTSSettings | null>(null);
   const [, setSystemPrompt] = useState<string>(BASE_PROMPT);
-  
+
   // State for observability metrics
   const [, setMetrics] = useState<EmotionMetrics | null>(null);
 
@@ -81,7 +97,14 @@ Regardless of the input language, transcribe and respond exclusively in English 
     isInitialized: fusionInitialized,
   } = useEmotionFusion();
 
-  
+  const [lipsMediaStreamWriter, setLipsMediaStreamWriter] = useState<{
+    stream: MediaStream | null;
+    writer: WritableStreamDefaultWriter<AudioData | VideoFrame> | null;
+  }>({
+    stream: null,
+    writer: null,
+  });
+  const [lips, setLips] = useState<MediaStream | null>(null);
   // Hume Face expression script
   const faceSocketRef = useRef<WebSocket | null>(null);
   const faceRecorderRef = useRef<VideoRecorder | null>(null);
@@ -161,6 +184,9 @@ Regardless of the input language, transcribe and respond exclusively in English 
     };
   }, []);
 
+  useEffect(() => {
+    setLipsMediaStreamWriter(getMediaStream());
+  }, []);
   const handleConnect = async () => {
     if (isConnected || connectionStatus === "connecting") return;
     setConnectionStatus("connecting");
@@ -209,24 +235,24 @@ Regardless of the input language, transcribe and respond exclusively in English 
   };
 
   const getTop3Emotions = (prosodyScores: unknown) => {
-    if (!prosodyScores || typeof prosodyScores !== 'object') {
-      return '';
+    if (!prosodyScores || typeof prosodyScores !== "object") {
+      return "";
     }
-    
+
     // Convert object to array of [expression, score] pairs
     const emotions = Object.entries(prosodyScores as Record<string, unknown>)
       .map(([expression, score]) => ({ expression, score: Number(score) }))
       .sort((a, b) => b.score - a.score) // Sort by score descending
       .slice(0, 3); // Get top 3
-    
+
     if (emotions.length === 0) {
-      return '';
+      return "";
     }
-    
+
     // Format as {score1, expression1, score2, expression2, score3, expression3}
-    return `{${emotions.map(emotion => 
-      `${emotion.score.toFixed(3)}, ${emotion.expression}`
-    ).join(', ')}}`;
+    return `{${emotions
+      .map((emotion) => `${emotion.score.toFixed(3)}, ${emotion.expression}`)
+      .join(", ")}}`;
   };
 
   // Hume voice script
@@ -241,7 +267,9 @@ Regardless of the input language, transcribe and respond exclusively in English 
         playerRef.current = new EVIWebAudioPlayer();
       }
       await playerRef.current.init();
-      voiceRecorderRef.current = await startAudioCapture(chatSocketRef.current!);
+      voiceRecorderRef.current = await startAudioCapture(
+        chatSocketRef.current!
+      );
       setIsConnected(true);
       setConnectionStatus("connected");
       setErrorMessage(null);
@@ -263,18 +291,25 @@ Regardless of the input language, transcribe and respond exclusively in English 
           playerRef.current?.stop();
           // Defensive check
           if (!msg.message?.content) break;
-          
+
           const messageText = msg.message.content;
           if (!msg.interim) {
             // Calculate top 3 face emotions from current state
-            const currentFaceEmotionsTop = extractTopThreeEmotions(faceEmotionsRef.current);
-            const faceEmotionsString = currentFaceEmotionsTop.length > 0 
-              ? currentFaceEmotionsTop.map(emotion => `${emotion.score} , ${emotion.name}`).join(' , ')
-              : 'no face detected';
-            const emotion_result = `voice: ${getTop3Emotions(msg.models.prosody?.scores)}, face: {${faceEmotionsString}}`
+            const currentFaceEmotionsTop = extractTopThreeEmotions(
+              faceEmotionsRef.current
+            );
+            const faceEmotionsString =
+              currentFaceEmotionsTop.length > 0
+                ? currentFaceEmotionsTop
+                    .map((emotion) => `${emotion.score} , ${emotion.name}`)
+                    .join(" , ")
+                : "no face detected";
+            const emotion_result = `voice: ${getTop3Emotions(
+              msg.models.prosody?.scores
+            )}, face: {${faceEmotionsString}}`;
             console.log("Emotion result:", emotion_result);
             chatSocketRef.current?.sendSessionSettings({
-              systemPrompt: emotion_result
+              systemPrompt: emotion_result,
             });
             setTranscript((prev) => [...prev, `Robert: ${messageText}`]);
           }
@@ -292,6 +327,18 @@ Regardless of the input language, transcribe and respond exclusively in English 
           // Enqueue audio data for playback asynchronously
           try {
             await playerRef.current?.enqueue(msg);
+            // setLips(getOriginalMediaStream(msg.data));
+            // appendBase64AudioChunk(msg.data);
+            // if (audioChunks.length >= 3) {
+            //   setLips(
+            //     getOriginalMediaStream(
+            //       new Uint8Array(getAccumulatedAudioBuffer())
+            //     )
+            //   );
+            //   clearAudioChunks();
+            // }
+            if (lipsMediaStreamWriter.writer)
+              await writeChunk(lipsMediaStreamWriter.writer, msg.data);
           } catch (err) {
             console.error("Audio playback failed:", err);
           }
@@ -306,7 +353,9 @@ Regardless of the input language, transcribe and respond exclusively in English 
           console.error(
             `EVI Error: Code=${msg.code}, Slug=${msg.slug}, Message=${msg.message}`
           );
-          setErrorMessage(`Voice service error: ${msg.message ?? "Unknown error"}`);
+          setErrorMessage(
+            `Voice service error: ${msg.message ?? "Unknown error"}`
+          );
           break;
 
         case "assistant_prosody":
@@ -381,9 +430,6 @@ Regardless of the input language, transcribe and respond exclusively in English 
     }
   }
 
-
-
-
   async function expressionConnect() {
     const socketUrl = `wss://api.hume.ai/v0/stream/models?apikey=${apiKey}`;
 
@@ -399,7 +445,6 @@ Regardless of the input language, transcribe and respond exclusively in English 
   }
 
   async function expressionSocketOnOpen() {
-
     setExpressionStatus("");
 
     expression_recorderRef.current = await AudioRecorder.create();
@@ -421,7 +466,7 @@ Regardless of the input language, transcribe and respond exclusively in English 
 
     const newPredictions: AudioPrediction[] =
       response[modelName]?.predictions || [];
- 
+
     const error = response.error;
     if (error) {
       setExpressionStatus(error);
@@ -442,14 +487,14 @@ Regardless of the input language, transcribe and respond exclusively in English 
       const prosodyEmotions = newPredictions[0]?.emotions || [];
       setVoiceEmotions(prosodyEmotions);
       updateProsodyEmotions(prosodyEmotions);
-      
+
       // Update HSMM with both face and voice emotions
       const currentFaceEmotions = faceEmotions || [];
       const kalmanResult = getCurrentResult();
       if (kalmanResult) {
         updateHSMMEmotions(currentFaceEmotions, prosodyEmotions, kalmanResult);
       }
-      
+
       // Update Phase-1 Fusion Engine
       if (fusionInitialized) {
         updateFusionEmotions(currentFaceEmotions, prosodyEmotions);
@@ -464,7 +509,6 @@ Regardless of the input language, transcribe and respond exclusively in English 
   }
 
   async function expressionSocketOnClose() {
-
     if (expression_mountRef.current === true) {
       setExpressionStatus("Reconnecting");
       expressionConnect();
@@ -510,7 +554,6 @@ Regardless of the input language, transcribe and respond exclusively in English 
   }
 
   async function expressionSendRequest() {
-
     const expressionSocket = expressionSocketRef.current;
 
     if (!expressionSocket) {
@@ -538,8 +581,7 @@ Regardless of the input language, transcribe and respond exclusively in English 
     }
   }
 
-
-function faceConnect() {
+  function faceConnect() {
     const faceOldSocket = faceSocketRef.current;
     if (faceOldSocket && faceOldSocket.readyState === WebSocket.OPEN) {
       console.log("Socket already exists, will not create");
@@ -595,18 +637,19 @@ function faceConnect() {
         setFaceEmotions(newEmotions);
         // Update Kalman filter with face emotions
         updateFaceEmotions(newEmotions);
-        
+
         // Update HSMM with both face and voice emotions
-        const currentProsodyEmotions = predictions.length > 0 ? predictions[0]?.emotions || [] : [];
+        const currentProsodyEmotions =
+          predictions.length > 0 ? predictions[0]?.emotions || [] : [];
         const kalmanResult = getCurrentResult();
         if (kalmanResult) {
           updateHSMMEmotions(newEmotions, currentProsodyEmotions, kalmanResult);
         }
 
         // Update Phase-1 Fusion Engine
-            if (fusionInitialized) {
-              updateFusionEmotions(newEmotions, currentProsodyEmotions);
-            }
+        if (fusionInitialized) {
+          updateFusionEmotions(newEmotions, currentProsodyEmotions);
+        }
       }
     });
     setTrackedFaces(newTrackedFaces);
@@ -726,187 +769,13 @@ function faceConnect() {
     }
   }
 
-  // async function modelsConnect() {
-  //   const endpointUrl = `wss://api.hume.ai/v0/stream/models`;
-  //   const socketUrl = `${endpointUrl}?apikey=${apiKey}`;
-  //   setExpressionStatus(`Connecting to server...`);
-  //   setFaceStatus(`Connecting to server...`);
-  //   const socket = new WebSocket(socketUrl);
-  //   modelsSocketRef.current = socket;
-
-  //   socket.onopen = async () => {
-  //     setExpressionStatus("");
-  //     setFaceStatus("");
-  //     // Start audio recorder for prosody
-  //     expression_recorderRef.current = await AudioRecorder.create();
-  //     // Start prosody loop
-  //     (async () => {
-  //       while (expression_mountRef.current) {
-  //         const blob = await expression_recorderRef.current!.record(recordingLengthMs);
-  //         audioBufferRef.current.push(blob);
-  //         if (serverReadyRef.current) {
-  //           modelsSendProsodyRequest();
-  //         }
-  //       }
-  //     })();
-  //     // If face recorder already exists and socket open, start capture loop via existing logic
-  //     if (faceRecorderRef.current) {
-  //       await capturePhotoUnified();
-  //     }
-  //   };
-
-  //   socket.onmessage = async (event: MessageEvent) => {
-  //     const response = JSON.parse(event.data);
-  //     const error = response.error;
-  //     if (error) {
-  //       setExpressionStatus(error);
-  //       setFaceStatus(error);
-  //       // console.error(error);
-  //       modelsStopEverything();
-  //       return;
-  //     }
-
-  //     // Prosody branch
-  //     const newPredictions: AudioPrediction[] = response[modelName]?.predictions || [];
-  //     if (newPredictions.length !== 0 || response[modelName]) {
-  //       setPredictions(newPredictions);
-  //       if (newPredictions.length === 0) {
-  //         setExpressionStatus("No speech detected");
-  //         // Update fusion with empty prosody emotions when no speech detected
-  //         const currentFace = faceEmotions || [];
-  //         if (fusionInitialized) {
-  //           updateFusionEmotions(currentFace, []);
-  //         }
-  //       } else {
-  //         const prosodyEmotions = newPredictions[0]?.emotions || [];
-  //         updateProsodyEmotions(prosodyEmotions);
-  //         const currentFace = faceEmotions || [];
-  //         const kalman = getCurrentResult();
-  //         if (kalman) updateHSMMEmotions(currentFace, prosodyEmotions, kalman);
-          
-  //         // Update Phase-1 Fusion Engine with voice activity
-  //         if (fusionInitialized) {
-  //           updateFusionEmotions(currentFace, prosodyEmotions);
-  //         }
-  //       }
-  //       if (audioBufferRef.current.length > 0) {
-  //         modelsSendProsodyRequest();
-  //       } else {
-  //         serverReadyRef.current = true;
-  //       }
-  //     }
-
-  //     // Face branch
-  //     const facePredictions: FacePrediction[] = response.face?.predictions || [];
-  //     const faceWarning = response.face?.warning || "";
-  //     if (response.face) {
-  //       if (facePredictions.length === 0) {
-  //         setFaceStatus(faceWarning.replace(".", ""));
-  //         setFaceEmotions([]);
-  //       }
-  //       const newTrackedFaces: TrackedFace[] = [];
-  //       facePredictions.forEach(async (pred: FacePrediction, dataIndex: number) => {
-  //         newTrackedFaces.push({ boundingBox: pred.bbox });
-  //         if (dataIndex === 0) {
-  //           const newEmotions = pred.emotions;
-  //           setFaceEmotions(newEmotions);
-  //           updateFaceEmotions(newEmotions);
-  //           const currentProsody = predictions.length > 0 ? predictions[0]?.emotions || [] : [];
-  //           const kalman = getCurrentResult();
-  //           if (kalman) updateHSMMEmotions(newEmotions, currentProsody, kalman);
-            
-  //           // Update Phase-1 Fusion Engine
-  //           if (fusionInitialized) {
-  //             updateFusionEmotions(newEmotions, currentProsody);
-  //           }
-  //         }
-  //       });
-  //       setTrackedFaces(newTrackedFaces);
-  //       await capturePhotoUnified();
-  //     }
-  //   };
-
-  //   socket.onclose = () => {
-  //     if (expression_mountRef.current || faceMountRef.current) {
-  //       setExpressionStatus("Reconnecting");
-  //       setFaceStatus("Reconnecting");
-  //       modelsConnect();
-  //     }
-  //   };
-
-  //   socket.onerror = (event: Event) => {
-  //     console.error("Models socket error:", event);
-  //     setExpressionStatus("Connection error");
-  //     setFaceStatus("Connection error");
-  //   };
-  // }
-
-  // function modelsStopEverything() {
-  //   expression_mountRef.current = false;
-  //   faceMountRef.current = false;
-  //   const socket = modelsSocketRef.current;
-  //   if (socket) {
-  //     socket.close();
-  //     modelsSocketRef.current = null;
-  //   }
-  //   const recorder = expression_recorderRef.current;
-  //   if (recorder) {
-  //     recorder.stopRecording();
-  //     expression_recorderRef.current = null;
-  //   }
-  //   const vrec = faceRecorderRef.current;
-  //   if (vrec) {
-  //     vrec.stopRecording();
-  //     faceRecorderRef.current = null;
-  //     faceRecorderCreated.current = false;
-  //   }
-  // }
-
-  // async function modelsSendProsodyRequest() {
-  //   const socket = modelsSocketRef.current;
-  //   if (!socket) return;
-  //   if (socket.readyState === WebSocket.OPEN) {
-  //     const combinedBlob = new Blob(audioBufferRef.current);
-  //     serverReadyRef.current = false;
-  //     audioBufferRef.current = [];
-  //     const encodedBlob = await blobToBase64(combinedBlob);
-  //     const request = JSON.stringify({
-  //       data: encodedBlob,
-  //       models: { [modelName]: {} },
-  //       stream_window_ms: streamWindowLengthMs,
-  //     });
-  //     socket.send(request);
-  //   }
-  // }
-
-  // async function capturePhotoUnified() {
-  //   const recorder = faceRecorderRef.current;
-  //   const socket = modelsSocketRef.current;
-  //   if (!recorder || !socket) return;
-  //   const photoBlob = await recorder.takePhoto();
-  //   await faceSendRequestUnified(photoBlob);
-  // }
-
-  // async function faceSendRequestUnified(photoBlob: Blob) {
-  //   const socket = modelsSocketRef.current;
-  //   if (!socket) return;
-  //   const encodedBlob = await blobToBase64(photoBlob);
-  //   const requestData = JSON.stringify({ data: encodedBlob, models: { face: {} } });
-  //   if (socket.readyState === WebSocket.OPEN) {
-  //     socket.send(requestData);
-  //   } else {
-  //     console.error("Models socket not open");
-  //     socket.close();
-  //   }
-  // }
-
   if (!apiKey || !configId) return null;
 
   return (
     <div
       className="flex flex-col h-screen w-full relative"
       style={{
-        backgroundImage: "url('/background.png')",
+        // backgroundImage: "url('/background.png')",
         backgroundSize: "cover",
         backgroundPosition: "center top",
         backgroundRepeat: "no-repeat",
@@ -1013,12 +882,16 @@ function faceConnect() {
                 ></div>
               </div>
             </div>
-            
+
             {/* VAD Status */}
             <div className="flex items-center space-x-2 bg-white/10 backdrop-blur-sm rounded-lg px-2 py-1 border border-white/20">
-              <div className={`w-2 h-2 rounded-full ${isConnected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`}></div>
+              <div
+                className={`w-2 h-2 rounded-full ${
+                  isConnected ? "bg-green-500 animate-pulse" : "bg-red-500"
+                }`}
+              ></div>
               <span className="text-xs text-white/80">
-                {isConnected ? 'Voice Active' : 'Voice Inactive'}
+                {isConnected ? "Voice Active" : "Voice Inactive"}
               </span>
             </div>
           </div>
@@ -1123,131 +996,47 @@ function faceConnect() {
           )}
         </div>
       </div>
-      {/* Kalman Filter Results */}
-      {/* <div className="w-full z-10 p-4">
-        <KalmanEmotionDisplay result={filteredResult} className="w-full" />
-      </div> */}
 
-      {/* HSMM Results */}
-      {/* <div className="w-full z-10 p-4">
-        <HSMMEmotionDisplay 
-          result={hsmmResult} 
-          fusionWeights={fusionWeights} 
-          className="w-full" 
-        />
-      </div> */}
-
-      {/* Phase-1 Fusion Engine Results */}
-      {/* <div className="w-full z-10 p-4">
-        <FusionEmotionDisplay 
-          result={fusionResult} 
-          className="w-full" 
-        />
-      </div> */}
-
-      {/* TTS Settings and System Prompt Display */}
-      {/* <div className="w-full z-10 p-4">
-        <div className="bg-white/10 backdrop-blur-sm rounded-lg p-4 border border-white/20">
-          <h3 className="text-white font-semibold mb-2">TTS Settings & System Prompt</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <h4 className="text-white/80 text-sm font-medium mb-1">TTS Settings</h4>
-              {ttsSettings ? (
-                <div className="text-xs text-white/70 space-y-1">
-                  <p>Voice: {ttsSettings.voice}</p>
-                  <p>Speed: {ttsSettings.speed.toFixed(2)}</p>
-                  <p>Pitch: {ttsSettings.pitch.toFixed(2)}</p>
-                  <p>Volume: {ttsSettings.volume.toFixed(2)}</p>
-                  <p>Emotion: {ttsSettings.metadata.emotion}</p>
-                  <p>Confidence: {(ttsSettings.metadata.confidence * 100).toFixed(1)}%</p>
-                </div>
-              ) : (
-                <p className="text-white/50 text-xs">No TTS settings available</p>
-              )}
-            </div>
-            <div>
-              <h4 className="text-white/80 text-sm font-medium mb-1">System Prompt</h4>
-              <div className="text-xs text-white/70 max-h-32 overflow-y-auto">
-                <p className="whitespace-pre-wrap">{systemPrompt}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div> */}
-
-      {/* Observability Metrics Display */}
-      {/* <div className="w-full z-10 p-4">
-        <div className="bg-white/10 backdrop-blur-sm rounded-lg p-4 border border-white/20">
-          <h3 className="text-white font-semibold mb-2">Observability Metrics</h3>
-          {metrics ? (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-              <div className="text-white/70">
-                <p className="font-medium">State Switches</p>
-                <p className="text-white">{metrics.stateSwitchesTotal}</p>
-              </div>
-              <div className="text-white/70">
-                <p className="font-medium">Fallback Activations</p>
-                <p className="text-white">{metrics.fallbackActivationsTotal}</p>
-              </div>
-              <div className="text-white/70">
-                <p className="font-medium">State Probability</p>
-                <p className="text-white">{(metrics.currentStateProbability * 100).toFixed(1)}%</p>
-              </div>
-              <div className="text-white/70">
-                <p className="font-medium">Covariance Trace</p>
-                <p className="text-white">{metrics.kalmanCovarianceTrace.toFixed(3)}</p>
-              </div>
-              <div className="text-white/70">
-                <p className="font-medium">Face Weight</p>
-                <p className="text-white">{(metrics.fusionFaceWeight * 100).toFixed(0)}%</p>
-              </div>
-              <div className="text-white/70">
-                <p className="font-medium">Voice Weight</p>
-                <p className="text-white">{(metrics.fusionVoiceWeight * 100).toFixed(0)}%</p>
-              </div>
-              <div className="text-white/70">
-                <p className="font-medium">Avg Latency</p>
-                <p className="text-white">{metrics.averageLatencyMs.toFixed(1)}ms</p>
-              </div>
-              <div className="text-white/70">
-                <p className="font-medium">Avg Uncertainty</p>
-                <p className="text-white">{metrics.averageUncertainty.toFixed(3)}</p>
-              </div>
-            </div>
-          ) : (
-            <p className="text-white/50 text-xs">No metrics available</p>
-          )}
-        </div>
-      </div> */}
+      {lipsMediaStreamWriter.stream && (
+        <SyncLips mediaStream={lipsMediaStreamWriter.stream} />
+      )}
+      {/* <SyncLips mediaStream={lips!} /> */}
 
       {/* Raw Emotion Data */}
       <div className="w-full h-[100px] bg-gray-100 z-10 text-black p-5 rounded-md">
         <div className="flex gap-2 w-full h-full">
           <div className="flex-1 flex flex-col gap-2 border-r-2 border-black">
-            <p className="text-md text-center font-semibold">Raw Voice Expression</p>
+            <p className="text-md text-center font-semibold">
+              Raw Voice Expression
+            </p>
             <div className="flex gap-2">
-              {extractTopThreeEmotions(voiceEmotionsRef.current).map((emotion, index) => (
-                <div className="flex gap-2 w-full items-center" key={index}>
-                  <p className="flex-1 text-md">{emotion.name} :</p>
-                  <p className="flex-1 text-md">{emotion.score}</p>
-                </div>
-              ))}
+              {extractTopThreeEmotions(voiceEmotionsRef.current).map(
+                (emotion, index) => (
+                  <div className="flex gap-2 w-full items-center" key={index}>
+                    <p className="flex-1 text-md">{emotion.name} :</p>
+                    <p className="flex-1 text-md">{emotion.score}</p>
+                  </div>
+                )
+              )}
             </div>
           </div>
           <div className="flex-1 flex flex-col gap-2">
-            <p className="text-md text-center font-semibold">Raw Face Expression</p>
+            <p className="text-md text-center font-semibold">
+              Raw Face Expression
+            </p>
             <div className="flex gap-2">
-              {extractTopThreeEmotions(faceEmotionsRef.current).map((emotion, index) => (
-                <div className="flex gap-2 w-full items-center" key={index}>
-                  <p className="flex-1 text-md">{emotion.name} :</p>
-                  <p className="flex-1 text-md">{emotion.score}</p>
-                </div>
-              ))}
+              {extractTopThreeEmotions(faceEmotionsRef.current).map(
+                (emotion, index) => (
+                  <div className="flex gap-2 w-full items-center" key={index}>
+                    <p className="flex-1 text-md">{emotion.name} :</p>
+                    <p className="flex-1 text-md">{emotion.score}</p>
+                  </div>
+                )
+              )}
             </div>
           </div>
         </div>
       </div>
-
 
       {/* Custom styles */}
       <style jsx global>{`
